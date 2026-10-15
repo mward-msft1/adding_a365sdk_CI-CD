@@ -1,5 +1,6 @@
 import io
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -96,6 +97,27 @@ class DemoTests(unittest.TestCase):
         with patch("demo.AzureCliCredential") as credential, self.assertRaises(ValueError):
             demo.run_check(live=True)
         credential.assert_not_called()
+
+    def test_live_mode_uses_cli_credential_and_real_client(self):
+        with patch("demo.AzureCliCredential") as credential, \
+                patch("demo.collection_count", return_value=2) as call, \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(demo.run_check(live=True, endpoint=self.endpoint), 2)
+        call.assert_called_once_with(
+            self.endpoint, credential.return_value.__enter__.return_value
+        )
+        self.assertIn("LIVE:", output.getvalue())
+
+    def test_cli_missing_live_endpoint_fails_without_authenticating(self):
+        result = subprocess.run(
+            [sys.executable, str(Path(demo.__file__)), "--live"],
+            env={**os.environ, "PURVIEW_ENDPOINT": ""},
+            capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("PURVIEW_ENDPOINT must be", result.stderr)
+        self.assertNotIn("Azure authentication failed", result.stderr)
+        self.assertNotIn("check passed", result.stdout)
 
     def test_cli_emits_real_nested_sdk_spans(self):
         result = subprocess.run(

@@ -1,1 +1,233 @@
-# adding_a365sdk_CI-CD
+# Add Agent 365 SDK and Microsoft Purview APIs to CI/CD
+
+A runnable Python/GitHub Actions demonstration: instrument an agent operation with
+the **Microsoft Agent 365 observability SDK**, test it without cloud credentials,
+package the tested source, then optionally validate that artifact against a real
+**Microsoft Purview Data Map** account using secretless authentication.
+
+## 1. Explain the architecture
+
+```text
+Pull request / push
+  -> install SDK -> offline tests -> real SDK console spans -> source artifact
+
+Manual run on the default branch, with run_live=true
+  -> the same CI steps -> protected purview-demo environment approval
+  -> download that run's artifact -> Entra sign-in using GitHub OIDC
+  -> Agent 365 invoke_agent span
+       -> execute_tool span -> GET Purview collections (read-only)
+  -> nonzero exit on authentication, network, HTTP, or response failure
+```
+
+These are separate concerns:
+
+| Component | What this example demonstrates | What it does NOT do |
+| --- | --- | --- |
+| Agent 365 SDK | Agent invocation/tool spans, correlation and console export | Register/deploy an agent, call a model, or upload telemetry to the Agent 365 service |
+| Purview Data Map API | Authenticated, read-only collection discovery | Scan source code, enforce DLP, apply sensitivity labels, or prove regulatory compliance |
+| GitHub Actions | CI, source packaging, protected artifact promotion and live validation | Provision Azure resources or deploy an application host |
+
+“Purview APIs” is a family of APIs, not a single endpoint. This sample deliberately
+uses **Azure Purview Data Map account collections**, not Microsoft Graph compliance,
+Microsoft 365 audit/eDiscovery, or Purview data security APIs. Those integrations
+require their own supported endpoints, licenses, permissions and authentication.
+Do not reuse the Data Map token for Microsoft Graph or Agent 365 telemetry.
+
+## 2. Run the demo locally, without Azure
+
+Requires Python 3.12. Run commands from your checkout root:
+
+```bash
+python -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip check
+python -m unittest discover -s tests -v
+python demo.py
+```
+
+On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` instead.
+The default mode never authenticates or calls Purview. It uses a synthetic
+one-collection result while executing the **real installed Agent 365 SDK**.
+
+Expected output includes:
+
+```text
+OFFLINE (synthetic response; no Azure call): Purview connectivity check passed; first-page collections=1.
+```
+
+Two JSON spans follow: `execute_tool purview_list_collections` and
+`invoke_agent purview-connectivity-demo`. They share a trace ID; the tool's
+`parent_id` matches the invocation's span ID. IDs and timestamps vary. The SDK's
+“Falling back to console exporter” warning is expected, not an authentication error.
+
+### How the code integrates the SDK
+
+The pinned packages are in `requirements.txt`; the complete implementation is in
+`demo.py`. At process startup, it enables instrumentation, disables remote
+exporters, and initializes tracing:
+
+```python
+os.environ["ENABLE_OBSERVABILITY"] = "true"
+os.environ["ENABLE_A365_OBSERVABILITY"] = "true"
+os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
+os.environ["ENABLE_OTLP_EXPORTER"] = "false"
+config.configure(
+    service_name="purview-ci-demo",
+    service_namespace="agent365-cicd",
+    suppress_invoke_agent_input=True,
+)
+```
+
+`run_check()` wraps the operation with `InvokeAgentScope.start(...)`, then wraps
+the API call with `ExecuteToolScope.start(...)`. This is the pattern to move into
+your actual agent's invocation and tool handlers. The CLI shuts down the configured
+tracer provider in `finally`, flushing queued spans even when the check fails.
+The sample's `ci-demo` agent ID is synthetic metadata, not an Entra agent identity.
+
+## 3. Configure a real Purview account and identity
+
+Use a non-production **public Azure** Purview account with Data Map collections.
+This sample accepts only `https://<account>.purview.azure.com` account roots;
+sovereign-cloud endpoints and the unified governance endpoint format are not
+implemented. The collections endpoint uses the documented preview API version:
+
+```http
+GET https://<account>.purview.azure.com/account/collections?api-version=2019-11-01-preview
+Authorization: <bearer authorization value>
+Accept: application/json
+```
+
+`AzureCliCredential` requests `https://purview.azure.net/.default`. The code reads
+only the **first page** of `value`, reports its count, and does not follow
+`nextLink`. An empty list is a valid connectivity result. This is not a full
+catalog inventory or a policy evaluation.
+
+1. Create or choose an Entra application/service principal for the pipeline.
+2. Have a Purview administrator grant that service principal **Data Reader** on
+   the relevant Data Map collection (use the root collection if the demonstration
+   requires account-wide visibility). Azure subscription Reader alone does not
+   grant Data Map data-plane access. Do not grant Data Curator or Collection Admin
+   just to run this read-only check.
+3. Ensure the runner can reach the account. For a private endpoint or restricted
+   account, use a trusted self-hosted runner with appropriate routing and DNS;
+   do not weaken the account firewall for this demo.
+4. Configure the federated identity and environment below. Allow time for role
+   assignment propagation.
+
+For an interactive local check, install Azure CLI, sign in as a user with the
+corresponding Purview permissions, and run:
+
+```bash
+az login --tenant "<tenant-id>" --allow-no-subscriptions
+export PURVIEW_ENDPOINT="https://<account>.purview.azure.com"
+python demo.py --live
+```
+
+PowerShell uses `$env:PURVIEW_ENDPOINT = "https://<account>.purview.azure.com"`.
+The sample intentionally uses only `AzureCliCredential`, not an implicit credential
+chain. GitHub Actions establishes that CLI session with `azure/login`.
+
+## 4. Configure GitHub Actions OIDC and approvals
+
+The workflow is `.github/workflows/ci-cd.yml`. Normal push/PR runs need **no
+Azure configuration**. For the opt-in live job:
+
+1. In repository **Settings → Environments**, create `purview-demo`.
+2. Add required reviewers and restrict deployment branches to the default branch.
+   Configure these protections before enabling live runs; declaring an environment
+   in YAML alone does not enforce reviewer approval. Protection availability
+   depends on your GitHub plan and repository visibility.
+3. Under that environment's **Variables**, set:
+
+   | Variable | Value |
+   | --- | --- |
+   | `AZURE_CLIENT_ID` | Application/client ID for the service principal |
+   | `AZURE_TENANT_ID` | Entra directory/tenant ID |
+   | `PURVIEW_ENDPOINT` | `https://<account>.purview.azure.com` |
+
+   These identifiers are configuration, not client secrets. No subscription ID is
+   required because this check only calls the Purview data plane.
+4. On the Entra application, add a federated identity credential:
+
+   | Field | Exact value |
+   | --- | --- |
+   | Issuer | `https://token.actions.githubusercontent.com` |
+   | Subject | `repo:mward-msft1/adding_a365sdk_CI-CD:environment:purview-demo` |
+   | Audience | `api://AzureADTokenExchange` |
+
+   If you copy this example to another repository, change the owner/repository
+   in the subject. Because the job uses an environment, its subject is
+   **environment-based**, not `ref:refs/heads/main`. The workflow condition and
+   environment branch rules separately constrain the branch.
+5. On the default branch, open **Actions → Agent 365 and Purview demonstration
+   → Run workflow**, select `run_live`, then approve the environment deployment.
+
+The live job depends on successful CI, downloads only **that run's tested
+artifact**, installs its requirements, signs in via OIDC, and runs
+`python app/demo.py --live`. `id-token: write` is scoped to this job; PR CI
+has only read access to repository contents and cannot trigger the live job.
+Actions are pinned to commit SHAs, and checkout does not persist credentials.
+
+### Where actual deployment fits
+
+There is no deployable service in this starter repository. The protected job is
+an **artifact promotion / environment-validation demonstration**, not a claim
+that an agent has been hosted. In an existing application pipeline:
+
+1. Instrument your real agent and tools using the same SDK scopes.
+2. Build and test the application's immutable deployable artifact/container.
+3. Promote that exact artifact into a protected staging environment and use your
+   existing deployment command for App Service, Container Apps, AKS, etc.
+4. Run this read-only check as an integration prerequisite or post-deploy smoke
+   test. Separately exercise the deployed agent's health and behavior.
+5. Gate production promotion on your actual governance requirements and approvals.
+   Define explicit policy assertions against the appropriate supported Purview
+   API; a successful collections request is **not** a compliance pass.
+
+The example pins direct dependencies but packages **source**, not a locked,
+hermetic runtime. For production, use your approved dependency lock/hash process,
+vulnerability scanning, signed artifacts and deployment tooling.
+
+## 5. Present a short demonstration
+
+1. Explain the separation between agent observability, Purview governance, and
+   deployment orchestration using the table above.
+2. Run the tests and offline CLI; point out the nested, correlated SDK spans.
+3. Show a push/PR workflow: tests and packaging run without tenant credentials.
+4. Show the protected manual run and explain the environment-bound OIDC trust.
+5. Run the live check; show only status and first-page count, not catalog contents.
+6. Demonstrate failure handling safely with a missing `PURVIEW_ENDPOINT`:
+   `--live` fails with a nonzero exit before credential acquisition. Do not remove
+   real production permissions to demonstrate a failure.
+
+## Security and troubleshooting
+
+- Tokens, collection names, response bodies, prompts and tool arguments are not
+  logged. Invocation input capture is suppressed. Treat CI logs and telemetry as
+  potentially sensitive if you extend the sample; do not add raw response dumps.
+- HTTPS account-host validation happens before token acquisition. Redirects are
+  rejected so credentials cannot be forwarded to another host. Calls time out
+  after 30 seconds; failures stop the job rather than silently passing.
+- **401/authentication failure:** verify tenant, client ID, OIDC subject/audience,
+  and the CLI login. Do not print tokens to debug.
+- **403:** check Data Map collection roles, assignment propagation and account
+  network restrictions. Azure control-plane RBAC is not a substitute.
+- **Connection failure:** check private DNS, routing, firewall and runner access.
+- **404/unsupported API:** verify that this is a Data Map account endpoint and
+  supports the specified collections preview API.
+- **Live job skipped:** it runs only on a manual dispatch from the repository's
+  default branch with `run_live=true`.
+- **No Agent 365 portal telemetry:** expected. This demo forces console-only
+  export. Enabling service export requires separate Agent 365 onboarding,
+  tenant/agent identity and an authorized exporter token resolver for the OBS
+  resource. Do not simply reuse the Purview credential scope or synthetic ID.
+
+## References
+
+- [Agent 365 Python SDK](https://github.com/microsoft/Agent365-python)
+- [Agent 365 observability core](https://github.com/microsoft/Agent365-python/tree/main/libraries/microsoft-agents-a365-observability-core)
+- [Purview collections API specification and endpoint](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/preview/2019-11-01-preview/account.json)
+- [Purview Data Map permissions](https://learn.microsoft.com/en-us/purview/data-gov-permissions)
+- [Azure Identity AzureCliCredential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.azureclicredential)
+- [GitHub OIDC with Azure](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-azure)
