@@ -19,6 +19,9 @@ The important files are:
 | `demo.py` | Runs the offline demonstration or the live Purview connectivity check. |
 | `requirements.txt` | Pins the Python dependencies. |
 | `tests/test_demo.py` | Tests endpoint validation, error handling, offline behavior, and SDK spans. |
+| `fleet-release.json` | Secret-free non-production SDK/configuration/policy/tool and lifecycle metadata. |
+| `validate_fleet.py` | Standard-library tracked-file, metadata, compatibility, and exact ZIP validation. |
+| `tests/test_validate_fleet.py` | Tests safe and rejected configurations, credentials, and distributions. |
 | `.github/workflows/ci-cd.yml` | Defines the CI workflow and optional protected live-validation job. |
 | `README.md` | Contains the detailed technical background and security notes. |
 
@@ -222,8 +225,10 @@ For every push and pull request, the `ci` job:
 4. Runs `pip check`.
 5. Runs the unit tests.
 6. Runs `python demo.py` in offline mode.
-7. Packages `demo.py` and `requirements.txt` into `dist/agent365-purview.zip`.
-8. Uploads the ZIP as the `agent365-purview` artifact for seven days.
+7. Validates tracked files and the fleet manifest (this gate runs before tests).
+8. Packages only `demo.py`, `requirements.txt`, and `fleet-release.json` into `dist/agent365-purview.zip`.
+9. Validates the exact ZIP for security and source/manifest consistency before upload.
+10. Uploads the ZIP as the immutable `agent365-purview` artifact for seven days.
 
 This means normal pull requests can verify the code without access to Azure or any secret.
 
@@ -367,7 +372,9 @@ That is expected. This repository intentionally disables remote exporters and wr
 Before using this pattern in production:
 
 - Keep live validation behind a protected environment.
-- Use OIDC instead of long-lived Azure client secrets where possible.
+- Use OIDC for the pipeline and workload identity for hosted agents, not long-lived client secrets.
+- Never commit or distribute secrets in `.env` files; never include them in artifacts or images.
+- Inject only non-secret configuration through pipeline environment variables; retrieve agent secrets at runtime from a managed vault.
 - Grant the smallest Purview role required.
 - Keep `id-token: write` limited to the job that needs it.
 - Do not log tokens, prompts, tool arguments, collection contents, or response bodies.
@@ -397,3 +404,154 @@ az login --tenant "<tenant-id>" --allow-no-subscriptions
 export PURVIEW_ENDPOINT="https://<account>.purview.azure.com"
 python demo.py --live
 ```
+
+## 19. Adapt the demo to a real custom-agent fleet
+
+CI/CD can deliver approved SDK versions, configuration, policy bindings and tool
+contracts as one versioned bundle across a fleet. Start offline; do not treat
+this example as a production deployment system. No real tenant IDs, credentials,
+vaults, policy enforcement or fleet deployment commands are provided.
+
+### Step 1: Review the example release bundle
+
+Open `fleet-release.json`. Its `sdk_versions` must match `requirements.txt`.
+`configuration` keeps remote telemetry exporters disabled.
+`policy_binding` allows only the read-only `purview_list_collections` tool;
+`tool_contract` records its version, GET path, API version and response shape.
+The validator checks the tool name/API version against source as well as the
+expected example contract. It is not a general semantic analysis of Python or a
+policy enforcement engine. The application does not consume the manifest.
+
+The only eligible tenant label, `offline-example`, is synthetic and cannot
+authorize a real tenant. The Key Vault URI containing `<vault-name>` is also a
+placeholder. Lifecycle fields are requirements for your future deployment
+controller, not evidence that a rollout, approval or rollback occurred.
+
+### Step 2: Separate configuration from secrets
+
+Use GitHub environment **Variables** for non-secret configuration such as
+`PURVIEW_ENDPOINT`, tenant/client identifiers and reviewed feature flags. Inject
+these as environment variables, as the live job already does. Do not put secret
+values in variables, the manifest, command arguments, logs or telemetry.
+
+**Never commit `.env` files containing secrets. Never package or distribute
+secret `.env` files in ZIPs, containers, or deployment bundles.** This repository
+ignores `.env`, `.env.*`, and `*.env`; the gate also rejects tracked versions,
+even when empty. A non-secret `.env.example` with angle-bracket placeholders
+would be permitted by the scanner but must be explicitly force-added through
+the ignore rule, reviewed, and excluded from deployment artifacts. None is needed
+or provided here. Do not force-add a real environment file.
+
+For an agent that needs a secret:
+
+1. Store it in Azure Key Vault, not Git or a packaged file.
+2. Give the hosted agent a managed identity or federated workload identity.
+3. Restrict its Key Vault secret-read permissions to the necessary scope; verify
+   tenant boundaries, network access, rotation and revocation behavior.
+4. Use the supported Azure Identity/workload-identity credential on that host
+   to obtain a vault access token and retrieve the secret at runtime. Keep it
+   in memory only as needed; never export a secret `.env` file.
+5. Test denied access and sanitize diagnostics. Fail closed if required secrets
+   cannot be retrieved.
+
+GitHub's environment-bound OIDC identity belongs to the **pipeline**. Configure
+the hosted agent's trust separately. Do not pass the pipeline's login session
+or tokens to agents. The current demo needs no vault retrieval and continues to
+use `AzureCliCredential` after CLI/OIDC sign-in for its Purview smoke test.
+
+### Step 3: Build and validate one approved artifact
+
+Stage new files so the local tracked-file scanner includes them, then run:
+
+```bash
+python validate_fleet.py
+python -m unittest discover -s tests -v
+python demo.py
+mkdir -p dist
+zip -j dist/agent365-purview.zip demo.py requirements.txt fleet-release.json
+python validate_fleet.py --artifact dist/agent365-purview.zip
+```
+
+CI performs these checks before upload. Existing ZIP entries are not silently
+trusted: extra, duplicate, changed and missing members fail validation. The
+scanner detects common credential patterns without echoing values. It cannot
+detect every possible secret or replace review and platform secret scanning.
+Do not bypass a failure; inspect locally without printing values into CI logs.
+If a real secret was committed, revoke/rotate it and follow your incident and
+history-remediation process; deleting the file alone is insufficient.
+
+For production, replace source-only packaging with your approved locked,
+hash-verified runtime/container build and vulnerability scanning. Review SDK
+upgrades, configuration schema changes, tool input/output compatibility, policy
+versions and least privilege together. Add runtime contract and policy
+enforcement tests, negative authorization tests, and configuration compatibility
+tests for each supported agent version. Update the deliberately narrow example
+validator and its tests through review, not by simply disabling failed checks.
+Sign/attest the resulting artifact, record its digest and source commit, and
+promote that exact digest without rebuilding between rings.
+
+### Step 4: Enforce real tenant eligibility before every promotion
+
+Replace the synthetic allowlist with an organization-owned eligibility service
+or reviewed inventory. Verify each target tenant's onboarding/consent, required
+licenses, supported SDK/API capabilities, allowed tool/policy versions, region
+and data-boundary rules, workload identity, vault access, and Purview permissions.
+Bind the decision to the target tenant, release digest and ring.
+
+Deny unknown, ineligible or unverifiable tenants by default; recheck immediately
+before deployment, including rollback. A manifest declaration or successful
+Purview collections request is **not** proof of eligibility or compliance.
+Do not grant the real live job access based on `offline-example`.
+
+### Step 5: Promote through protected rings
+
+Create separate GitHub environments for canary, pilot and broad rollout. Have
+administrators configure required reviewers, branch restrictions and narrowly
+scoped OIDC trust for each; environment names in YAML do not create approvals.
+Restrict production promotion to reviewed releases from a protected branch.
+
+Connect your existing deployment platform only after these protections and
+tenant checks are in place. Deploy a small eligible canary cohort first, wait
+for health evaluation, then require approval before pilot and broad cohorts.
+Limit concurrent changes per tenant/ring and stop promotion on any failed gate.
+The current `purview-demo` environment remains an optional connectivity check,
+not a canary fleet deployment.
+
+### Step 6: Monitor and halt on regression
+
+Set explicit baselines, error/latency thresholds and observation windows with
+your service owner before rollout. Collect agent health, error rate, latency,
+policy denials and SDK traces tagged with release digest and ring using
+privacy-reviewed tenant identifiers. Keep prompts, credentials, tool arguments
+and response contents out of telemetry.
+
+Check your real monitoring system after each ring. Fail closed on missing
+signals or threshold breaches, pause further promotions, and notify the owner.
+This demo exports console spans only; it neither queries production monitoring
+nor implements automatic health gates.
+
+### Step 7: Rehearse rollback to the last approved artifact
+
+Maintain an approved digest history per tenant/ring. On regression, halt the
+rollout and select the last known healthy, still-approved bundle: SDK runtime,
+configuration, policy bindings and tool contracts together. Recheck tenant
+eligibility and current security policy; a revoked or vulnerable older version
+is not a valid rollback target. Check data/schema and external tool compatibility
+before restoring, obtain emergency approval, then verify health again.
+Do not rebuild old source or roll back vault secret rotation blindly. Rehearse
+this process in non-production before a real release.
+
+### Step 8: Retain audit evidence
+
+Record source commit, artifact digest/signature, SDK/config/policy/contract
+versions, validation results, eligibility decision and time, approver, target
+ring, rollout time, health decision, and any rollback target/reason/result.
+Use access-controlled, tamper-resistant storage and your required retention
+policy; never include secret values or raw sensitive telemetry.
+
+GitHub run IDs, test logs, artifact digests and protected environment approval
+records provide starting evidence, not a complete compliance record. The demo
+keeps the uploaded artifact for only seven days. Export required evidence and
+retain approved rollback artifacts separately for your organization's required
+period. Periodically test that audit records and rollback artifacts can be
+retrieved.
