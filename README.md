@@ -9,7 +9,8 @@ package the tested source, then optionally validate that artifact against a real
 
 ```text
 Pull request / push
-  -> install SDK -> offline tests -> real SDK console spans -> source artifact
+  -> install SDK -> fleet/security gates -> offline tests -> real SDK console spans
+  -> source + fleet manifest ZIP -> distribution gate -> immutable Actions artifact
 
 Manual run on the default branch, with run_live=true
   -> the same CI steps -> protected purview-demo environment approval
@@ -188,6 +189,65 @@ that an agent has been hosted. In an existing application pipeline:
 The example pins direct dependencies but packages **source**, not a locked,
 hermetic runtime. For production, use your approved dependency lock/hash process,
 vulnerability scanning, signed artifacts and deployment tooling.
+
+### Secure custom-agent fleet delivery
+
+CI/CD is the delivery mechanism for packaging and deploying **approved SDK
+versions, non-secret configuration, policy bindings, and tool contracts** across
+custom-agent fleets. This repository packages those inputs together in
+`agent365-purview.zip`; it does not deploy or enforce policy on running agents.
+
+`fleet-release.json` is a secret-free, **non-production example**, not a tenant
+authorization or a production approval. It binds the pinned dependencies to the
+read-only tool contract and policy, denies tenants by default (only the synthetic
+`offline-example` label is listed), and declares rollout, monitoring, rollback,
+and audit requirements. The vault URI is a placeholder; no vault call is made.
+The demo does not load this manifest at runtime.
+
+`python validate_fleet.py` scans tracked files and checks the narrow example
+schema, SDK pins, safe configuration, tool name/API version in source, policy
+binding, and lifecycle requirements. CI also runs
+`python validate_fleet.py --artifact dist/agent365-purview.zip` **before upload**:
+the ZIP must contain exactly the three approved files, byte-for-byte identical to
+the checked source. Extra files (including `.env.example`), duplicate entries,
+changed contents, and missing files fail the gate.
+
+The scanner rejects tracked `.env`, `.env.*`, and `*.env` files, except a
+non-secret `.env.example`, and detects common credential assignments, private
+keys, GitHub/AWS token formats, and shared-key/SAS patterns in tracked files and
+package contents. Failures never echo matched values. It is a heuristic guard,
+not proof that arbitrary text contains no secrets; retain human review and
+platform secret scanning. Stage newly added files before running the tracked-file
+check locally. Ignore rules alone do not protect already-tracked files.
+
+**Never commit secrets in `.env` files, and never package or distribute secret
+`.env` files in artifacts, images, or deployment bundles.** Pipeline environment
+variables may carry non-secret settings such as endpoint URLs and tenant/client
+identifiers. Agents should retrieve secrets at runtime from a managed vault
+(for example Azure Key Vault) using their own workload identity/managed identity,
+not a client secret. GitHub OIDC authenticates the pipeline; it is not the hosted
+agent's identity. This read-only demo needs no vault secrets and retains its
+existing CLI/OIDC authentication.
+
+For a real fleet, follow the [beginner fleet lifecycle steps](guide.md#19-adapt-the-demo-to-a-real-custom-agent-fleet):
+
+1. Build an immutable, signed, digest-addressed artifact with approved SDK locks,
+   configuration, versioned policy bindings and tool contracts.
+2. Validate compatibility, security, behavior and tenant eligibility; deny unknown
+   tenants and stop on missing evidence.
+3. Promote the **same digest** through protected canary, pilot and broad rings,
+   with approvals and health gates between environments.
+4. Monitor health, error rate, latency, policy denials and correlated telemetry;
+   halt on regression.
+5. Roll back the whole bundle to the last approved artifact after rechecking
+   eligibility, policy validity and data compatibility.
+6. Retain digest, commit, validation, eligibility, approval, ring, monitoring and
+   rollback decisions in access-controlled audit records.
+
+Only local metadata/security checks and protected Purview connectivity validation
+are implemented here. Real eligibility queries, fleet deployments, health
+threshold enforcement, rollback execution, and durable audit storage must be
+connected to your organization's systems before any production use.
 
 ## 5. Present a short demonstration
 
