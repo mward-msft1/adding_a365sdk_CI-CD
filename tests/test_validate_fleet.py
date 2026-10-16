@@ -98,6 +98,18 @@ class FleetValidationTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             fleet.scan_file(".env.example", ("PASS" + "WORD=synthetic-value").encode())
 
+    def test_prefixed_quoted_credentials_are_rejected(self):
+        for name in ("AZURE_CLIENT_" + "SECRET", "SERVICE_" + "TOKEN",
+                     "SERVICE_API_" + "KEY"):
+            for quote in ("'", '"'):
+                with self.subTest(name=name, quote=quote), self.assertRaises(ValueError):
+                    fleet.scan_file(
+                        "settings.txt", f"{name}={quote}synthetic-value{quote}".encode(),
+                    )
+                fleet.scan_file(
+                    "settings.txt", f"{name}={quote}<vault-reference>{quote}".encode(),
+                )
+
     def test_tracked_files_and_exact_artifact_are_validated(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)

@@ -18,7 +18,8 @@ CREDENTIAL_PATTERNS = (
     r"\bgh[pousr]_[A-Za-z0-9]{36,}\b",
     r"\bgithub_pat_[A-Za-z0-9_]{50,}\b",
     r"(?i)\b(?:AccountKey|SharedAccessKey|sig)=[A-Za-z0-9%/+]{20,}={0,2}",
-    r"""(?im)["']?\b(?:client_secret|password|api_key|access_token|refresh_token)["']?\s*[:=]\s*["']([^"'\r\n]+)["']""",
+    r"""(?im)["']?\b(?:[a-z0-9]+_)*(?:client_secret|password|api_key|access_token|refresh_token)["']?\s*[:=]\s*["']([^"'\r\n]+)["']""",
+    r"""(?m)^\s*(?:export\s+)?(?:[A-Z_]*(?:SECRET|PASSWORD|TOKEN|API_KEY))\s*=\s*["']([^"'\r\n]+)["']""",
     r"""(?m)^\s*(?:export\s+)?(?:[A-Z_]*(?:SECRET|PASSWORD|TOKEN|API_KEY))\s*=\s*([^\s"'#]+)""",
 )
 
