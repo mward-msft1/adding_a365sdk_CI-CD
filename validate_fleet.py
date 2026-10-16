@@ -9,9 +9,10 @@ import subprocess
 import sys
 import zipfile
 
+from capture import CapturePolicy
 
 ROOT = Path(__file__).resolve().parent
-PACKAGE_FILES = {"demo.py", "requirements.txt", "fleet-release.json"}
+PACKAGE_FILES = {"demo.py", "capture.py", "requirements.txt", "fleet-release.json"}
 CREDENTIAL_PATTERNS = (
     r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
     r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
@@ -50,6 +51,8 @@ def validate_manifest(manifest, requirements, source):
     require(type(manifest["schema_version"]) is int and manifest["schema_version"] == 1)
     require(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,63}", manifest["release_id"]))
     require(manifest["non_production"] is True)
+    capture_policy = CapturePolicy.from_manifest(manifest["capture_policy"])
+    require(not capture_policy.enabled)
     pins = dict(line.split("==") for line in requirements.splitlines() if line.strip())
     require(manifest["sdk_versions"] == pins)
     require(manifest["configuration"] == {

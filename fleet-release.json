@@ -10,6 +10,13 @@
     "ENABLE_A365_OBSERVABILITY_EXPORTER": "false",
     "ENABLE_OTLP_EXPORTER": "false"
   },
+  "capture_policy": {
+    "enabled": false,
+    "mode": "metadata-only",
+    "sample_rate": 1.0,
+    "retention_classification": "ephemeral-memory",
+    "allowed_destinations": ["local-memory"]
+  },
   "secret_access": {
     "provider": "azure-key-vault",
     "authentication": "workload-identity",

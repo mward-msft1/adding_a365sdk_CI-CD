@@ -98,6 +98,48 @@ class DemoTests(unittest.TestCase):
             demo.run_check(live=True)
         credential.assert_not_called()
 
+    def test_custom_operation_capture_failure_does_not_change_result(self):
+        capture = demo.LocalCapture(demo.CapturePolicy(enabled=True, mode="redacted"))
+        with patch("capture.minimize_content", side_effect=RuntimeError("private-marker")):
+            self.assertEqual(demo.run_custom_operation(capture), "succeeded")
+        self.assertEqual(capture.events, [])
+
+    def test_custom_capture_is_separate_from_purview_and_tool_payloads(self):
+        capture = demo.LocalCapture(demo.CapturePolicy(enabled=True, mode="redacted"))
+        with patch("demo.collection_count") as purview, \
+                patch("demo.AzureCliCredential") as credential:
+            self.assertEqual(demo.run_custom_operation(capture), "succeeded")
+        purview.assert_not_called()
+        credential.assert_not_called()
+        self.assertEqual(capture.events[0]["prompt"], {"intent": "check_readiness"})
+        self.assertEqual(capture.events[0]["response"], {"outcome": "succeeded"})
+
+    def test_cli_opt_in_captures_locally_without_printing_content(self):
+        for mode in ("metadata-only", "redacted"):
+            result = subprocess.run(
+                [sys.executable, str(Path(demo.__file__))],
+                env={**os.environ, "AGENT_CAPTURE_ENABLED": "true",
+                     "AGENT_CAPTURE_MODE": mode, "AGENT_CAPTURE_SAMPLE_RATE": "1"},
+                capture_output=True, text=True, check=True,
+            )
+            self.assertIn("Custom-agent capture: 1 minimized event(s)", result.stdout)
+            self.assertIn("OFFLINE", result.stdout)
+            self.assertNotIn("check_readiness", result.stdout + result.stderr)
+            self.assertNotIn('"prompt"', result.stdout + result.stderr)
+            self.assertNotIn('"response"', result.stdout + result.stderr)
+
+    def test_cli_default_has_no_capture_content(self):
+        env = {key: value for key, value in os.environ.items()
+               if not key.startswith("AGENT_CAPTURE_")}
+        result = subprocess.run(
+            [sys.executable, str(Path(demo.__file__))], env=env,
+            capture_output=True, text=True, check=True,
+        )
+        self.assertNotIn("Custom-agent capture:", result.stdout)
+        self.assertNotIn("check_readiness", result.stdout + result.stderr)
+        self.assertNotIn('"prompt"', result.stdout + result.stderr)
+        self.assertNotIn('"response"', result.stdout + result.stderr)
+
     def test_live_mode_uses_cli_credential_and_real_client(self):
         with patch("demo.AzureCliCredential") as credential, \
                 patch("demo.collection_count", return_value=2) as call, \
