@@ -34,6 +34,15 @@ Microsoft 365 audit/eDiscovery, or Purview data security APIs. Those integration
 require their own supported endpoints, licenses, permissions and authentication.
 Do not reuse the Data Map token for Microsoft Graph or Agent 365 telemetry.
 
+**The Purview Data Map collections API does not capture custom-agent prompts or
+responses.** It is a separate governance/control-plane integration, and a
+successful call proves connectivity, not consent, eligibility or compliance.
+Prompt/response observability belongs at the application/Agent 365 instrumentation
+boundary. This repository implements only an application-controlled, local-memory
+audit demonstration (`capture.py`), not Purview ingestion or remote Agent 365
+content export. Production export requires a separately approved supported
+service, tenant eligibility/consent and a data-handling review.
+
 ## 2. Run the demo locally, without Azure
 
 Requires Python 3.12. Run commands from your checkout root:
@@ -85,6 +94,50 @@ the API call with `ExecuteToolScope.start(...)`. This is the pattern to move int
 your actual agent's invocation and tool handlers. The CLI shuts down the configured
 tracer provider in `finally`, flushing queued spans even when the check fails.
 The sample's `ci-demo` agent ID is synthetic metadata, not an Entra agent identity.
+
+### Opt-in custom-agent capture (offline, local memory only)
+
+Capture is **disabled by default**, independently of SDK span instrumentation.
+The separate `run_custom_operation()` example uses only public, fixed readiness
+labels, never Purview inputs, responses, credentials or tool arguments.
+
+| Non-secret variable | Default | Allowed values |
+| --- | --- | --- |
+| `AGENT_CAPTURE_ENABLED` | `false` | `true`, `false` (exact lowercase) |
+| `AGENT_CAPTURE_MODE` | `metadata-only` | `metadata-only`, `redacted` |
+| `AGENT_CAPTURE_SAMPLE_RATE` | `1` | Finite number from `0` to `1`; `0` drops all events |
+
+For a single opt-in run (POSIX shell; no Azure credentials or `.env` file):
+
+```bash
+AGENT_CAPTURE_ENABLED=true AGENT_CAPTURE_MODE=redacted AGENT_CAPTURE_SAMPLE_RATE=1 python demo.py
+```
+
+PowerShell: set `$env:AGENT_CAPTURE_ENABLED = "true"` and
+`$env:AGENT_CAPTURE_MODE = "redacted"`, run `python demo.py`, then remove the
+variables with `Remove-Item Env:AGENT_CAPTURE_ENABLED, Env:AGENT_CAPTURE_MODE`.
+Metadata-only mode retains operation/mode labels without inspecting content.
+Redacted mode retains only the exact `intent=check_readiness` and
+`outcome=succeeded|failed` vocabulary. Everything else is replaced with
+`[REDACTED]`; other fields, including names, email, authorization, passwords,
+tokens, tool arguments and Purview bodies, are dropped without traversal.
+**This is deliberately not free-text transcription**: regex redaction cannot
+guarantee removal of arbitrary credentials from natural language. Extending this
+vocabulary or capturing free text requires a new privacy/security review.
+
+`LocalCapture.record(prompt=..., response=...)` stores at most 100 minimized
+events per instance in memory; `events` returns a defensive snapshot and `clear()`
+discards retained records. The CLI prints only the event count, then clears the
+buffer. It never attaches capture content to SDK spans or writes files/network
+requests. Invalid configuration disables capture; sampling/minimization failures
+silently drop the event without failing the operation or logging exception text.
+No durable audit, retention enforcement service, or exporter is implemented.
+
+**Prompts and responses can contain personal, confidential or regulated data.**
+Before any production capture, require data minimization, tenant consent and
+eligibility, approved destinations/regions, least-privilege access, deletion and
+retention policies, and access-controlled audit evidence. Keep credentials out
+of capture entirely. See guide section 20 for capture rollout and rollback gates.
 
 ## 3. Configure a real Purview account and identity
 
@@ -206,9 +259,13 @@ The demo does not load this manifest at runtime.
 
 `python validate_fleet.py` scans tracked files and checks the narrow example
 schema, SDK pins, safe configuration, tool name/API version in source, policy
-binding, and lifecycle requirements. CI also runs
+binding, disabled-by-default `capture_policy`, and lifecycle requirements.
+The capture policy declares mode, sampling, ephemeral retention classification
+and the sole allowed destination, `local-memory`; endpoints and extra policy
+fields are rejected. CI runs capture privacy/failure tests before packaging
+`capture.py` with the source and manifest. CI also runs
 `python validate_fleet.py --artifact dist/agent365-purview.zip` **before upload**:
-the ZIP must contain exactly the three approved files, byte-for-byte identical to
+the ZIP must contain exactly the four approved files, byte-for-byte identical to
 the checked source. Extra files (including `.env.example`), duplicate entries,
 changed contents, and missing files fail the gate.
 

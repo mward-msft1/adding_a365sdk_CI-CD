@@ -8,6 +8,7 @@ import sys
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, Request as HttpRequest, build_opener
 
+from capture import CapturePolicy, LocalCapture
 from azure.core.exceptions import AzureError
 from azure.identity import AzureCliCredential
 from microsoft_agents_a365.observability.core import config
@@ -82,6 +83,14 @@ def run_check(live=False, endpoint=""):
     return count
 
 
+def run_custom_operation(capture):
+    """Public, structured demo operation; never pass Purview/tool data to capture."""
+    prompt = {"intent": "check_readiness"}
+    response = {"outcome": "succeeded"}
+    capture.record(prompt=prompt, response=response)
+    return response["outcome"]
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Call Azure using az login.")
@@ -99,6 +108,12 @@ def main():
         print("Agent 365 telemetry configuration failed.", file=sys.stderr)
         return 1
     try:
+        capture = LocalCapture(CapturePolicy.from_environment())
+        run_custom_operation(capture)
+        if capture.policy.enabled:
+            print(f"Custom-agent capture: {len(capture.events)} minimized event(s); "
+                  "local memory only, no content printed.")
+        capture.clear()
         run_check(args.live, os.environ.get("PURVIEW_ENDPOINT", ""))
     except (ValueError, RuntimeError) as error:
         print(str(error), file=sys.stderr)

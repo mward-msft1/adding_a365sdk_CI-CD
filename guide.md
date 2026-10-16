@@ -226,7 +226,7 @@ For every push and pull request, the `ci` job:
 5. Runs the unit tests.
 6. Runs `python demo.py` in offline mode.
 7. Validates tracked files and the fleet manifest (this gate runs before tests).
-8. Packages only `demo.py`, `requirements.txt`, and `fleet-release.json` into `dist/agent365-purview.zip`.
+8. Packages only `demo.py`, `capture.py`, `requirements.txt`, and `fleet-release.json` into `dist/agent365-purview.zip`.
 9. Validates the exact ZIP for security and source/manifest consistency before upload.
 10. Uploads the ZIP as the immutable `agent365-purview` artifact for seven days.
 
@@ -468,7 +468,7 @@ python validate_fleet.py
 python -m unittest discover -s tests -v
 python demo.py
 mkdir -p dist
-zip -j dist/agent365-purview.zip demo.py requirements.txt fleet-release.json
+zip -j dist/agent365-purview.zip demo.py capture.py requirements.txt fleet-release.json
 python validate_fleet.py --artifact dist/agent365-purview.zip
 ```
 
@@ -548,6 +548,100 @@ versions, validation results, eligibility decision and time, approver, target
 ring, rollout time, health decision, and any rollback target/reason/result.
 Use access-controlled, tamper-resistant storage and your required retention
 policy; never include secret values or raw sensitive telemetry.
+
+## 20. Try safe, opt-in custom-agent prompt/response capture
+
+### Understand the boundary first
+
+**Purview Data Map collections does not capture agent prompts or responses.**
+The existing GET is a read-only governance/control-plane connectivity check,
+not a conversation-ingestion API or a compliance verdict. No supported Purview
+prompt/response endpoint is implemented here. Agent 365 SDK spans provide
+observability at the application invocation/tool boundary; remote SDK exporters
+remain disabled and agent input remains suppressed, including when local
+capture is enabled.
+
+`capture.py` is a separate application-controlled, in-memory audit example.
+It does not send content to Purview, Agent 365, or any other remote service,
+even when opted in. A production Agent 365 observability or audit integration
+is an extension point, not implemented functionality: select a supported,
+approved service and complete privacy/security, permissions and data-residency
+review before implementing any exporter. Never reuse the Purview token.
+
+### Run the local example
+
+First run `python demo.py` with no capture variables. Capture is off; the
+existing offline count and metadata-only SDK spans still work without Azure.
+To opt in for one shell command:
+
+```bash
+AGENT_CAPTURE_ENABLED=true AGENT_CAPTURE_MODE=redacted AGENT_CAPTURE_SAMPLE_RATE=1 python demo.py
+```
+
+On PowerShell, set `$env:AGENT_CAPTURE_ENABLED = "true"` and
+`$env:AGENT_CAPTURE_MODE = "redacted"` before running, then remove those variables
+afterwards. These are non-secret configuration values; do not create `.env` files.
+Use `AGENT_CAPTURE_MODE=metadata-only` to retain only operation/mode labels,
+without reading prompt/response content. Sampling is a per-event probability
+from 0 to 1, not a guarantee of a particular count; 0 drops all events.
+Invalid flags/modes/rates disable capture. Capture errors drop events silently
+without changing agent results; production monitoring must detect capture gaps
+using safe counters, never exception text or payloads.
+
+The custom readiness operation uses only public structured labels, not a model
+conversation or the Purview tool's arguments/results. Redacted mode allows only
+`intent=check_readiness` and `outcome=succeeded|failed`. All other values become
+`[REDACTED]`; all other keys are dropped, including sensitive fields such as
+password, token, authorization, email, tool arguments and raw Purview bodies.
+Free text, nested data and arbitrary objects are never serialized or traversed.
+This intentionally restrictive projection is safer than claiming regexes can
+remove every possible credential. Do not extend it casually.
+
+The CLI prints a minimized event count only, then clears memory. Application
+code can inspect `LocalCapture.events` as a defensive snapshot; do not log that
+snapshot. At most 100 events are retained per instance until `clear()` or process
+exit. This is not durable audit storage or a production deletion guarantee.
+
+### Extend the existing fleet lifecycle, not just the feature flag
+
+Prompts/responses may contain **personal, confidential or regulated data**.
+The existing section 19 gates still apply, with these capture-specific controls:
+
+1. **Validation:** `fleet-release.json` now declares `capture_policy` with
+   capture disabled, metadata-only mode, sampling, `ephemeral-memory` retention
+   classification and `local-memory` as the only allowed destination. The
+   manifest is an example release contract, not automatically loaded by the
+   demo; the deployment controller must translate reviewed non-secret settings
+   into environment variables. CI rejects enabled-by-default capture, unsupported
+   destinations/retention, raw mode and unknown fields; it runs privacy,
+   fail-closed and regression tests before packaging the module and manifest.
+2. **Tenant eligibility and consent:** before enabling capture, verify tenant
+   onboarding, explicit consent, service eligibility/licenses, allowed purpose,
+   data boundaries and applicable policies. Purview connectivity grants none
+   of these. Unknown/unverifiable tenants remain denied.
+3. **Staged rollout:** approve the exact artifact and configuration digest;
+   start metadata-only in canary, review sampling and minimization, then approve
+   pilot and broad separately. Free-text capture is not supported by this demo.
+4. **Monitoring and alerting:** define safe counters/thresholds for dropped
+   events, policy denials, buffer limits, service health and exporter failures
+   before a production extension. Alert owners and pause rollout on gaps or
+   regressions; never include prompt text or exception payloads in alerts.
+   This local example does not implement fleet alerts.
+5. **Rollback:** disable capture immediately and restore the last approved
+   artifact **and capture configuration/policy** together. Recheck eligibility
+   and consent; clear local buffers. A rollback does not delete previously
+   exported data: apply the destination's approved deletion/incident policy.
+6. **Auditability, retention and access:** record policy/version, approvals,
+   tenant consent/eligibility decision, artifact/configuration digests, sampling,
+   destination approval, ring and rollback decision without content. Define
+   purpose-limited retention/deletion, least-privilege access and audit-access
+   policies for any future durable sink; the example classification is not a
+   regulatory retention schedule. Retain validation evidence separately.
+7. **Secrets:** inject only non-secret flags through CI. Any future service
+   secrets must be retrieved at runtime from a managed vault through the
+   hosted agent's workload identity (section 19), never from distributed `.env`
+   files or the pipeline's tokens. Credentials, bearer tokens, tool arguments
+   and raw Purview response bodies must never enter capture or logs.
 
 GitHub run IDs, test logs, artifact digests and protected environment approval
 records provide starting evidence, not a complete compliance record. The demo

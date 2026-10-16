@@ -66,6 +66,26 @@ class FleetValidationTests(unittest.TestCase):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 self.validate(source=self.source.replace(old, new))
 
+    def test_capture_policy_is_strict_secret_free_and_disabled(self):
+        for key, value in (
+            ("enabled", True), ("enabled", "false"), ("mode", "raw"),
+            ("sample_rate", -1), ("sample_rate", 2), ("sample_rate", float("nan")),
+            ("sample_rate", True), ("allowed_destinations", ["remote"]),
+            ("allowed_destinations", {"local-memory": "not-allowed"}),
+            ("allowed_destinations", "local-memory"),
+            ("allowed_destinations", None),
+            ("retention_classification", "forever"), ("endpoint", "not-allowed"),
+        ):
+            manifest = copy.deepcopy(self.manifest)
+            manifest["capture_policy"][key] = value
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.validate(manifest)
+        for key in self.manifest["capture_policy"]:
+            manifest = copy.deepcopy(self.manifest)
+            del manifest["capture_policy"][key]
+            with self.subTest(missing=key), self.assertRaises(ValueError):
+                self.validate(manifest)
+
     def test_environment_files_are_rejected_even_when_empty(self):
         for name in (".env", ".env.local", "nested/.env.production",
                      "deployment.env", "nested/.ENV"):
