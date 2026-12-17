@@ -1,4 +1,4 @@
-"""Trace a read-only Purview connectivity check with the Agent 365 SDK."""
+"""Trace a read-only Purview check with Microsoft OpenTelemetry Distro."""
 
 import argparse
 import json
@@ -11,16 +11,58 @@ from urllib.request import HTTPRedirectHandler, Request as HttpRequest, build_op
 from capture import CapturePolicy, LocalCapture
 from azure.core.exceptions import AzureError
 from azure.identity import AzureCliCredential
-from microsoft_agents_a365.observability.core import config
-from microsoft_agents_a365.observability.core.agent_details import AgentDetails
-from microsoft_agents_a365.observability.core.execute_tool_scope import ExecuteToolScope
-from microsoft_agents_a365.observability.core.invoke_agent_details import InvokeAgentScopeDetails
-from microsoft_agents_a365.observability.core.invoke_agent_scope import InvokeAgentScope
-from microsoft_agents_a365.observability.core.request import Request
-from microsoft_agents_a365.observability.core.tool_call_details import ToolCallDetails
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from microsoft.opentelemetry.a365.core import (
+    AgentDetails,
+    ExecuteToolScope,
+    InvokeAgentScopeDetails,
+    InvokeAgentScope,
+    Request,
+    ToolCallDetails,
+)
+from opentelemetry import trace
+from opentelemetry.sdk.resources import Resource
+
+# Replace these non-secret telemetry labels with your own values, not credentials.
+SERVICE_NAME = "<service-name>"
+SERVICE_NAMESPACE = "<service-namespace>"
+AGENT_ID = "<agent-id>"
+AGENT_NAME = "<agent-name>"
 
 PURVIEW_SCOPE = "https://purview.azure.net/.default"
-API_VERSION = "2019-11-01-preview"
+API_VERSION = "2023-10-01-preview"
+OTLP_ENDPOINT_VARIABLES = (
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+)
+
+
+def configure_telemetry():
+    """Keep both offline CI and live Purview checks console-only."""
+    # The distro auto-enables OTLP from endpoints, not ENABLE_OTLP_EXPORTER.
+    if any(os.environ.get(name) for name in OTLP_ENDPOINT_VARIABLES):
+        raise ValueError("Unset OTEL_EXPORTER_OTLP_* endpoints for this console-only demo.")
+    # In 1.6.1, the environment can enable A365 even with a False kwarg.
+    os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
+    os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
+    os.environ["APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED"] = "true"
+    use_microsoft_opentelemetry(
+        enable_a365=True,
+        a365_enable_observability_exporter=False,
+        a365_suppress_invoke_agent_input=True,
+        enable_azure_monitor=False,
+        enable_spectra=False,
+        enable_console=True,
+        enable_sensitive_data=False,
+        disable_logging=True,
+        disable_metrics=True,
+        resource=Resource.create({
+            "service.name": SERVICE_NAME,
+            "service.namespace": SERVICE_NAMESPACE,
+        }),
+    )
 
 
 class NoRedirects(HTTPRedirectHandler):
@@ -35,7 +77,7 @@ def validate_endpoint(endpoint):
         endpoint,
     ):
         raise ValueError(
-            "PURVIEW_ENDPOINT must be https://<account>.purview.azure.com"
+            "PURVIEW_ENDPOINT must be https://<purview-account-name>.purview.azure.com"
         )
     return endpoint.rstrip("/")
 
@@ -66,7 +108,7 @@ def collection_count(endpoint, credential):
 
 
 def run_check(live=False, endpoint=""):
-    agent = AgentDetails(agent_id="ci-demo", agent_name="purview-connectivity-demo")
+    agent = AgentDetails(agent_id=AGENT_ID, agent_name=AGENT_NAME)
     request = Request()
     with InvokeAgentScope.start(request, InvokeAgentScopeDetails(), agent):
         with ExecuteToolScope.start(
@@ -95,17 +137,12 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--live", action="store_true", help="Call Azure using az login.")
     args = parser.parse_args()
-    # This demonstration deliberately exports only metadata to the console.
-    os.environ["ENABLE_OBSERVABILITY"] = "true"
-    os.environ["ENABLE_A365_OBSERVABILITY"] = "true"
-    os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
-    os.environ["ENABLE_OTLP_EXPORTER"] = "false"
-    if not config.configure(
-        service_name="purview-ci-demo",
-        service_namespace="agent365-cicd",
-        suppress_invoke_agent_input=True,
-    ):
-        print("Agent 365 telemetry configuration failed.", file=sys.stderr)
+    try:
+        configure_telemetry()
+    except (ValueError, RuntimeError):
+        print("Microsoft OpenTelemetry configuration failed; "
+              "unset OTEL_EXPORTER_OTLP_* endpoints and check local configuration.",
+              file=sys.stderr)
         return 1
     try:
         capture = LocalCapture(CapturePolicy.from_environment())
@@ -119,7 +156,7 @@ def main():
         print(str(error), file=sys.stderr)
         return 1
     finally:
-        config.get_tracer_provider().shutdown()
+        trace.get_tracer_provider().shutdown()
     return 0
 
 

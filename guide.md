@@ -1,14 +1,36 @@
-# Beginner Guide: Add the Agent 365 SDK and Purview Check to CI/CD
+# Beginner Guide: Add Microsoft OpenTelemetry Distro and Purview Check to CI/CD
 
 This guide explains how this repository works and how to run it from start to finish. The project demonstrates how to:
 
-- Instrument a Python operation with the Microsoft Agent 365 observability SDK.
+- Instrument a Python operation with Microsoft OpenTelemetry Distro's Agent 365 scopes.
 - Run unit tests without Azure credentials.
 - Package the tested Python source as a GitHub Actions artifact.
 - Optionally connect to an Azure Purview Data Map account using GitHub Actions OIDC authentication.
 - Protect the live validation job with a GitHub environment approval.
 
 > **Important:** This example performs a read-only Purview collections request. It does not deploy an agent, call an AI model, upload telemetry to the Agent 365 service, scan data, or prove regulatory compliance.
+
+> **Existing Purview accounts only:** Microsoft has stopped new data-governance
+> account creation and is retiring those capabilities on **November 12, 2027**.
+> Purview data security/compliance is not being retired. Review the
+> [announcement](https://aka.ms/DG-Deprecation) before adopting this optional
+> Data Map example. The offline demo does not need an account.
+
+Start with the [copy-and-paste template setup](README.md#copy-and-paste-template-setup)
+for a replacement-value table, GitHub variable commands, an Entra OIDC JSON
+template, and the manual workflow command. Replace every complete
+`<placeholder>`, including angle brackets, before running template commands.
+Offline CI works unchanged; Azure values are needed only for the optional live job.
+To personalize the offline demo, replace `<service-name>`, `<service-namespace>`,
+`<agent-id>`, and `<agent-name>` in the four-variable block at the top of
+`demo.py`. Keep the quotes and variable names; use only non-secret labels.
+The tests follow your edited values, and unfilled placeholders also run offline.
+
+For the full customer/developer lifecycle, follow
+[DEVOPS.md](DEVOPS.md). It adds an opt-in workflow for verified CI artifacts,
+protected staging/production, real API/Agent 365 acceptance evidence, measured
+health gates and explicitly approved rollback. You must implement the
+platform-specific adapter; the shipped placeholders fail instead of deploying.
 
 ## 1. Understand the repository
 
@@ -23,6 +45,9 @@ The important files are:
 | `validate_fleet.py` | Standard-library tracked-file, metadata, compatibility, and exact ZIP validation. |
 | `tests/test_validate_fleet.py` | Tests safe and rejected configurations, credentials, and distributions. |
 | `.github/workflows/ci-cd.yml` | Defines the CI workflow and optional protected live-validation job. |
+| `.github/workflows/release.yml` | Opt-in staging/production/rollback orchestration; requires customer adapters. |
+| `devops.py`, `devops_adapter.py` | Implemented release/evidence gates and fail-closed platform integration points. |
+| `tests/test_devops.py`, `DEVOPS.md` | Lifecycle contract tests and the complete customer implementation guide. |
 | `README.md` | Contains the detailed technical background and security notes. |
 
 The workflow has two jobs:
@@ -38,17 +63,19 @@ Install or have access to:
 - Python 3.12 or later.
 - Git, if you want to clone the repository locally.
 - Azure CLI, only if you want to run the live check locally.
-- An Azure Purview Data Map account, an Entra application/service principal, and the required Purview permissions, only if you want to run the live check.
+- An existing Azure Purview Data Map account, an Entra application/service principal, and the required Purview permissions, only if you want to run the live check.
 
 The normal CI workflow does **not** require Azure credentials.
 
 ## 3. Clone the repository
 
-Open a terminal and run:
+Copy this repository to your own repository, preserving all files and hidden
+directories such as `.github/`. Replace the placeholders below with your
+destination repository, then run:
 
 ```bash
-git clone https://github.com/mward-msft1/adding_a365sdk_CI-CD.git
-cd adding_a365sdk_CI-CD
+git clone "https://github.com/<github-owner>/<repository-name>.git"
+cd "<repository-name>"
 ```
 
 If you already have the repository checked out, change into its directory instead.
@@ -85,8 +112,14 @@ python -m pip check
 
 The project currently uses:
 
-- `azure-identity` for Azure CLI authentication.
-- `microsoft-agents-a365-observability-core` for Agent 365 tracing and nested operation spans.
+- `azure-identity==1.27.1` for Azure CLI authentication.
+- `microsoft-opentelemetry==1.6.1` for Agent 365 tracing and nested operation spans.
+  This replaces the deprecated `microsoft-agents-a365-observability-core` package,
+  which Agent 365 SDK 3.0 no longer publishes.
+
+These selections were checked on **2026-12-17**. See the
+[upstream currency check](README.md#upstream-currency-check-2026-12-17)
+for sources, API-version differences, and the update procedure.
 
 ## 6. Run the tests
 
@@ -96,7 +129,8 @@ Run the complete test suite:
 python -m unittest discover -s tests -v
 ```
 
-The tests use mocks, so they do not need an Azure account. They verify that:
+The tests combine mocked Purview calls with real distro subprocesses, so they
+do not need an Azure account. They verify that:
 
 - The Purview URL is validated before a token is requested.
 - The request uses the expected collections endpoint and API version.
@@ -104,6 +138,11 @@ The tests use mocks, so they do not need an Azure account. They verify that:
 - Authentication, HTTP, network, timeout, and malformed-response errors are sanitized.
 - Offline mode never authenticates or calls Purview.
 - The SDK emits an invocation span and a nested tool span.
+- The spans identify the installed Microsoft distro version and service.
+- Offline distro initialization and shutdown attempt no DNS/socket connections
+  or Azure credential acquisition, including when ambient settings try to enable
+  Agent 365 export or SDK self-telemetry.
+- Nonempty OTLP endpoint settings fail before exporter initialization.
 
 All tests should pass before you make changes or enable the live job.
 
@@ -123,70 +162,103 @@ OFFLINE (synthetic response; no Azure call): Purview connectivity check passed; 
 
 The program also prints two JSON tracing spans:
 
-- `invoke_agent purview-connectivity-demo`
+- `invoke_agent <agent-name>` (or the display name you entered in `AGENT_NAME`)
 - `execute_tool purview_list_collections`
 
-The tool span is nested under the agent invocation span and shares its trace ID. The warning about falling back to a console exporter is expected because this example intentionally disables remote exporters.
+The tool span is nested under the agent invocation span and shares its trace ID.
+The distro prints both spans before the status message using its console exporter.
 
-## 8. Understand how the Agent 365 SDK is used
+## 8. Understand how Microsoft OpenTelemetry Distro is used
 
-`demo.py` enables observability when the program starts:
+`demo.py` calls `configure_telemetry()` when the program starts. It first rejects
+nonempty `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`
+settings. Then it disables remote Agent 365 export, SDK self-telemetry and remote
+configuration:
 
 ```python
-os.environ["ENABLE_OBSERVABILITY"] = "true"
-os.environ["ENABLE_A365_OBSERVABILITY"] = "true"
+import os
+
 os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
-os.environ["ENABLE_OTLP_EXPORTER"] = "false"
+os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
+os.environ["APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED"] = "true"
 ```
 
-It then configures the tracer:
+It configures one provider with `use_microsoft_opentelemetry()`, using the
+`SERVICE_NAME` and `SERVICE_NAMESPACE` placeholders you edited in `demo.py`.
+For a separate application, the equivalent initialization values are:
 
 ```python
-config.configure(
-    service_name="purview-ci-demo",
-    service_namespace="agent365-cicd",
-    suppress_invoke_agent_input=True,
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from opentelemetry.sdk.resources import Resource
+
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_enable_observability_exporter=False,
+    a365_suppress_invoke_agent_input=True,
+    enable_azure_monitor=False,
+    enable_spectra=False,
+    enable_console=True,
+    enable_sensitive_data=False,
+    disable_logging=True,
+    disable_metrics=True,
+    resource=Resource.create({
+        "service.name": "<service-name>",
+        "service.namespace": "<service-namespace>",
+    }),
 )
 ```
 
-The operation is wrapped in two scopes:
+The operation is wrapped in two scopes imported from
+`microsoft.opentelemetry.a365.core`:
 
 1. `InvokeAgentScope` represents the agent operation.
 2. `ExecuteToolScope` represents the Purview tool call.
 
 To adapt this pattern to a real application, place the invocation scope around your agent request and the tool scope around each tool handler. Keep sensitive prompts, tokens, tool arguments, and response bodies out of logs and telemetry.
 
+Do not initialize the old observability SDK alongside the distro. Microsoft
+recommends the distro for supported Python apps; direct OTLP is an exception
+path, not a second provider to add. The old `ENABLE_OTLP_EXPORTER` variable does
+not control the new distro. See the [migration, validation limits and official
+references](README.md#migration-and-verifiable-validation).
+
 ## 9. Optional: configure a real Purview account
 
 Only complete this section if you want to make a real read-only request.
 
-Use a non-production **public Azure Purview Data Map account**. This sample accepts an endpoint in this format only:
+Use an existing non-production **public Azure Purview Data Map account**. This sample accepts an endpoint in this format only:
 
 ```text
-https://<account>.purview.azure.com
+https://<purview-account-name>.purview.azure.com
 ```
 
 The code calls:
 
 ```text
-GET https://<account>.purview.azure.com/account/collections?api-version=2019-11-01-preview
+GET https://<purview-account-name>.purview.azure.com/account/collections?api-version=2023-10-01-preview
 ```
 
 Before running the live check:
 
 1. Create or choose an Entra application/service principal for the pipeline.
-2. Ask a Purview administrator to grant it the **Data Reader** role on the required Data Map collection.
+2. Ask a Purview administrator to review the actual API permissions. Microsoft's
+   collections API tutorial specifies Collection Admin; portal Data Reader
+   access alone is not verified for this REST request. Use the
+   [permissions notes](README.md#3-configure-a-real-purview-account) and validate
+   the least-privilege assignment in your existing non-production account.
 3. Confirm that the machine or GitHub runner can reach the Purview account.
 4. Allow time for role assignments to propagate.
 
-Subscription Reader access by itself does not grant Purview Data Map data-plane access. Do not grant broader roles such as Data Curator or Collection Admin just for this read-only example.
+Subscription Reader access by itself does not grant Purview Data Map data-plane
+access. Never automatically escalate permissions after a 403.
 
 ## 10. Optional: run the live check locally
 
 Install and sign in with Azure CLI:
 
 ```bash
-az login --tenant "<tenant-id>" --allow-no-subscriptions
+az login --tenant "<azure-tenant-id>" --allow-no-subscriptions
 ```
 
 Set the endpoint.
@@ -194,14 +266,14 @@ Set the endpoint.
 ### macOS or Linux
 
 ```bash
-export PURVIEW_ENDPOINT="https://<account>.purview.azure.com"
+export PURVIEW_ENDPOINT="https://<purview-account-name>.purview.azure.com"
 python demo.py --live
 ```
 
 ### Windows PowerShell
 
 ```powershell
-$env:PURVIEW_ENDPOINT = "https://<account>.purview.azure.com"
+$env:PURVIEW_ENDPOINT = "https://<purview-account-name>.purview.azure.com"
 python demo.py --live
 ```
 
@@ -228,7 +300,8 @@ For every push and pull request, the `ci` job:
 7. Validates tracked files and the fleet manifest (this gate runs before tests).
 8. Packages only `demo.py`, `capture.py`, `requirements.txt`, and `fleet-release.json` into `dist/agent365-purview.zip`.
 9. Validates the exact ZIP for security and source/manifest consistency before upload.
-10. Uploads the ZIP as the immutable `agent365-purview` artifact for seven days.
+10. Adds `release.json` binding that ZIP's SHA-256 to the source commit and CI run.
+11. Uploads the ZIP and metadata as the immutable `agent365-purview` artifact for seven days.
 
 This means normal pull requests can verify the code without access to Azure or any secret.
 
@@ -246,14 +319,14 @@ To enable the optional live job:
    ```
 
 5. Add required reviewers.
-6. Restrict deployment branches to the default branch, which is currently `main`.
+6. Restrict deployment branches to `<default-branch>` (your actual default branch).
 7. Add these environment variables:
 
    | Variable | Value |
    | --- | --- |
-   | `AZURE_CLIENT_ID` | The Entra application/client ID. |
-   | `AZURE_TENANT_ID` | The Entra directory/tenant ID. |
-   | `PURVIEW_ENDPOINT` | `https://<account>.purview.azure.com` |
+   | `AZURE_CLIENT_ID` | `<azure-client-id>` |
+   | `AZURE_TENANT_ID` | `<azure-tenant-id>` |
+   | `PURVIEW_ENDPOINT` | `https://<purview-account-name>.purview.azure.com` |
 
 These are identifiers and configuration values, not client secrets. The workflow does not require a subscription ID because it calls the Purview data plane directly.
 
@@ -261,12 +334,13 @@ Environment protection rules must be configured in GitHub. Merely writing `envir
 
 ## 13. Configure Azure federated identity for GitHub OIDC
 
-On the Entra application used by the workflow, add a federated identity credential with these exact values:
+On the Entra application used by the workflow, add a federated identity
+credential with these values after replacing the repository placeholders:
 
 | Field | Value |
 | --- | --- |
 | Issuer | `https://token.actions.githubusercontent.com` |
-| Subject | `repo:mward-msft1/adding_a365sdk_CI-CD:environment:purview-demo` |
+| Subject | `repo:<github-owner>/<repository-name>:environment:purview-demo` |
 | Audience | `api://AzureADTokenExchange` |
 
 The subject includes the GitHub environment name. Do not replace it with a branch subject for this workflow.
@@ -280,7 +354,7 @@ After the environment and federated identity are configured:
 1. Open the repository's **Actions** tab.
 2. Select **Agent 365 and Purview demonstration**.
 3. Select **Run workflow**.
-4. Choose the `main` branch.
+4. Choose `<default-branch>` (your repository's actual default branch).
 5. Set `run_live` to `true`.
 6. Start the workflow.
 7. Approve the `purview-demo` environment deployment when GitHub requests approval.
@@ -291,8 +365,9 @@ The live job will:
 2. Download the artifact from that same workflow run.
 3. Extract the tested source.
 4. Install the artifact's dependencies.
-5. Sign in to Azure using GitHub OIDC.
-6. Run `python app/demo.py --live` with `PURVIEW_ENDPOINT` from the environment.
+5. Run `pip check` and the packaged offline demo before requesting Azure access.
+6. Sign in to Azure using GitHub OIDC.
+7. Run `python app/demo.py --live` with `PURVIEW_ENDPOINT` from the environment.
 
 The live job can run only for a manual dispatch from the default branch when `run_live` is enabled.
 
@@ -337,7 +412,7 @@ On Windows, use `Remove-Item -Recurse -Force .venv` and the PowerShell activatio
 Use only a public account root in this exact format:
 
 ```text
-https://<account>.purview.azure.com
+https://<purview-account-name>.purview.azure.com
 ```
 
 Do not include `/account`, a query string, a fragment, credentials, a port, or a trailing path.
@@ -400,8 +475,8 @@ python -m unittest discover -s tests -v
 python demo.py
 
 # Run with Azure CLI authentication
-az login --tenant "<tenant-id>" --allow-no-subscriptions
-export PURVIEW_ENDPOINT="https://<account>.purview.azure.com"
+az login --tenant "<azure-tenant-id>" --allow-no-subscriptions
+export PURVIEW_ENDPOINT="https://<purview-account-name>.purview.azure.com"
 python demo.py --live
 ```
 
@@ -515,7 +590,9 @@ tenant checks are in place. Deploy a small eligible canary cohort first, wait
 for health evaluation, then require approval before pilot and broad cohorts.
 Limit concurrent changes per tenant/ring and stop promotion on any failed gate.
 The current `purview-demo` environment remains an optional connectivity check,
-not a canary fleet deployment.
+not a canary fleet deployment. The separate [release workflow](DEVOPS.md) provides
+staging/production ordering and approval boundaries once your adapters are
+implemented; expand to fleet rings through reviewed platform-specific changes.
 
 ### Step 6: Monitor and halt on regression
 
@@ -527,8 +604,10 @@ and response contents out of telemetry.
 
 Check your real monitoring system after each ring. Fail closed on missing
 signals or threshold breaches, pause further promotions, and notify the owner.
-This demo exports console spans only; it neither queries production monitoring
-nor implements automatic health gates.
+The offline demo exports console spans only. The separate release runner enforces
+measured health thresholds, but your `monitor` adapter must query real monitoring
+data. Continuous dashboards, alerting and on-call response remain your platform's
+responsibility.
 
 ### Step 7: Rehearse rollback to the last approved artifact
 

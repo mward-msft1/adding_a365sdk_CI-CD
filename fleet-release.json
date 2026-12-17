@@ -3,12 +3,17 @@
   "release_id": "offline-example-v1",
   "non_production": true,
   "sdk_versions": {
-    "azure-identity": "1.26.0",
-    "microsoft-agents-a365-observability-core": "1.0.0"
+    "azure-identity": "1.27.1",
+    "microsoft-opentelemetry": "1.6.1"
   },
   "configuration": {
     "ENABLE_A365_OBSERVABILITY_EXPORTER": "false",
-    "ENABLE_OTLP_EXPORTER": "false"
+    "APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL": "true",
+    "APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED": "true",
+    "OTEL_EXPORTER_OTLP_ENDPOINT": "",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": ""
   },
   "capture_policy": {
     "enabled": false,
@@ -32,7 +37,7 @@
     "version": 1,
     "method": "GET",
     "path": "/account/collections",
-    "api_version": "2019-11-01-preview",
+    "api_version": "2023-10-01-preview",
     "response": "value:list; first-page count only"
   },
   "tenant_eligibility": {

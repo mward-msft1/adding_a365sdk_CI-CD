@@ -57,14 +57,35 @@ class FleetValidationTests(unittest.TestCase):
                     self.validate(manifest)
 
     def test_sdk_pin_and_source_contract_drift_are_rejected(self):
+        identity_version = self.manifest["sdk_versions"]["azure-identity"]
         with self.assertRaises(ValueError):
-            self.validate(requirements=self.requirements.replace("1.26.0", "0.0.0"))
+            self.validate(requirements=self.requirements.replace(
+                f"azure-identity=={identity_version}", "azure-identity==0.0.0",
+            ))
         for old, new in (
-            ("2019-11-01-preview", "2099-01-01"),
+            (self.manifest["tool_contract"]["api_version"], "2099-01-01"),
             ("purview_list_collections", "write_tool"),
         ):
             with self.subTest(old=old), self.assertRaises(ValueError):
                 self.validate(source=self.source.replace(old, new))
+
+    def test_reverting_both_manifest_and_requirements_to_legacy_sdk_is_rejected(self):
+        manifest = copy.deepcopy(self.manifest)
+        distro_version = manifest["sdk_versions"].pop("microsoft-opentelemetry")
+        manifest["sdk_versions"]["microsoft-agents-a365-observability-core"] = "1.0.0"
+        requirements = self.requirements.replace(
+            f"microsoft-opentelemetry=={distro_version}",
+            "microsoft-agents-a365-observability-core==1.0.0",
+        )
+        with self.assertRaises(ValueError):
+            self.validate(manifest, requirements)
+
+    def test_remote_export_and_sdk_self_telemetry_configuration_are_rejected(self):
+        for key, value in self.manifest["configuration"].items():
+            manifest = copy.deepcopy(self.manifest)
+            manifest["configuration"][key] = "true" if value != "true" else "false"
+            with self.subTest(key=key), self.assertRaises(ValueError):
+                self.validate(manifest)
 
     def test_capture_policy_is_strict_secret_free_and_disabled(self):
         for key, value in (
