@@ -88,7 +88,8 @@ jobs:
         env:
           DEPLOYMENT_TARGET: ${{ vars.DEPLOYMENT_TARGET }}
           APPLICATION_ENDPOINT: ${{ vars.APPLICATION_ENDPOINT }}
-          PURVIEW_ENDPOINT: ${{ vars.PURVIEW_ENDPOINT }}
+          PURVIEW_USER_ID: ${{ vars.PURVIEW_USER_ID }}
+          PURVIEW_APP_ID: ${{ vars.PURVIEW_APP_ID }}
           AGENT365_TENANT_ID: ${{ vars.AGENT365_TENANT_ID }}
           AGENT365_AGENT_ID: ${{ vars.AGENT365_AGENT_ID }}
           RELEASE_MAX_ERROR_RATE: ${{ vars.RELEASE_MAX_ERROR_RATE }}
@@ -138,7 +139,8 @@ jobs:
           RELEASE_OPERATION: ${{ inputs.operation }}
           DEPLOYMENT_TARGET: ${{ vars.DEPLOYMENT_TARGET }}
           APPLICATION_ENDPOINT: ${{ vars.APPLICATION_ENDPOINT }}
-          PURVIEW_ENDPOINT: ${{ vars.PURVIEW_ENDPOINT }}
+          PURVIEW_USER_ID: ${{ vars.PURVIEW_USER_ID }}
+          PURVIEW_APP_ID: ${{ vars.PURVIEW_APP_ID }}
           AGENT365_TENANT_ID: ${{ vars.AGENT365_TENANT_ID }}
           AGENT365_AGENT_ID: ${{ vars.AGENT365_AGENT_ID }}
           RELEASE_MAX_ERROR_RATE: ${{ vars.RELEASE_MAX_ERROR_RATE }}

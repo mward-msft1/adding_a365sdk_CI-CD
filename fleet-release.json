@@ -1,6 +1,6 @@
 {
-  "schema_version": 1,
-  "release_id": "offline-example-v1",
+  "schema_version": 2,
+  "release_id": "offline-example-v2",
   "non_production": true,
   "sdk_versions": {
     "azure-identity": "1.27.1",
@@ -28,17 +28,22 @@
     "vault_uri": "https://<vault-name>.vault.azure.net/"
   },
   "policy_binding": {
-    "id": "example-read-only",
-    "version": 1,
-    "allowed_tools": ["purview_list_collections"]
+    "id": "example-compliance-graph",
+    "version": 2,
+    "allowed_tools": ["purview_compliance_check"]
   },
   "tool_contract": {
-    "name": "purview_list_collections",
-    "version": 1,
-    "method": "GET",
-    "path": "/account/collections",
-    "api_version": "2023-10-01-preview",
-    "response": "value:list; first-page count only"
+    "name": "purview_compliance_check",
+    "version": 2,
+    "method": "POST",
+    "paths": {
+      "compute": "/users/{user_id}/dataSecurityAndGovernance/protectionScopes/compute",
+      "process": "/users/{user_id}/dataSecurityAndGovernance/processContent",
+      "activity": "/users/{user_id}/dataSecurityAndGovernance/activities/contentActivities"
+    },
+    "api_version": "v1.0",
+    "token_scope": "https://graph.microsoft.com/.default",
+    "response": "enforced policy instructions or validated activity receipt; no content logged"
   },
   "tenant_eligibility": {
     "default": "deny",

@@ -47,6 +47,7 @@ class DevOpsTests(unittest.TestCase):
         }
         self.live = {
             "application_api_ok": True, "purview_api_ok": True,
+            "purview_policy_enforced": True, "purview_activity_accepted": True,
             "trace_id": TRACE, "span_id": SPAN,
             "visible_trace_id": TRACE, "visible_span_id": SPAN,
             "artifact_sha256": self.metadata["artifact_sha256"], "environment": "staging",
@@ -242,6 +243,7 @@ class DevOpsTests(unittest.TestCase):
     def test_live_validation_binds_api_visibility_and_telemetry_to_release(self):
         for key, value in (
             ("application_api_ok", False), ("purview_api_ok", False),
+            ("purview_policy_enforced", False), ("purview_activity_accepted", False),
             ("artifact_sha256", "d" * 64), ("environment", "production"),
             ("visible_trace_id", "d" * 32), ("visible_span_id", "d" * 16),
             ("trace_id", "0" * 32), ("span_id", "0" * 16),
@@ -253,6 +255,10 @@ class DevOpsTests(unittest.TestCase):
         stale = {**self.live, "trace_id": "d" * 32, "visible_trace_id": "d" * 32}
         with self.assertRaises(ValueError):
             devops.validate_live(stale, self.release)
+        old_contract = {key: value for key, value in self.live.items()
+                        if key not in {"purview_policy_enforced", "purview_activity_accepted"}}
+        with self.assertRaises(ValueError):
+            devops.validate_live(old_contract, self.release)
         self.live["application_api_ok"] = False
         with self.assertRaises(ValueError):
             self.stage()

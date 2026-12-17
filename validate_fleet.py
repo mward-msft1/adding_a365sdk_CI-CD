@@ -12,7 +12,7 @@ import zipfile
 from capture import CapturePolicy
 
 ROOT = Path(__file__).resolve().parent
-PACKAGE_FILES = {"demo.py", "capture.py", "requirements.txt", "fleet-release.json"}
+PACKAGE_FILES = {"demo.py", "compliance.py", "capture.py", "requirements.txt", "fleet-release.json"}
 CREDENTIAL_PATTERNS = (
     r"-----BEGIN (?:[A-Z0-9]+ )*PRIVATE KEY-----",
     r"\b(?:AKIA|ASIA)[A-Z0-9]{16}\b",
@@ -46,9 +46,9 @@ def scan_file(name, data):
                 raise ValueError("Potential credential detected; values are not logged.")
 
 
-def validate_manifest(manifest, requirements, source):
+def validate_manifest(manifest, requirements, source, compliance_source):
     """Validate a deliberately narrow demo contract, not a production policy engine."""
-    require(type(manifest["schema_version"]) is int and manifest["schema_version"] == 1)
+    require(type(manifest["schema_version"]) is int and manifest["schema_version"] == 2)
     require(re.fullmatch(r"[a-z0-9][a-z0-9.-]{0,63}", manifest["release_id"]))
     require(manifest["non_production"] is True)
     capture_policy = CapturePolicy.from_manifest(manifest["capture_policy"])
@@ -73,25 +73,34 @@ def validate_manifest(manifest, requirements, source):
     })
     contract = manifest["tool_contract"]
     require(contract == {
-        "name": "purview_list_collections", "version": 1, "method": "GET",
-        "path": "/account/collections", "api_version": "2023-10-01-preview",
-        "response": "value:list; first-page count only",
+        "name": "purview_compliance_check", "version": 2, "method": "POST",
+        "paths": {
+            "compute": "/users/{user_id}/dataSecurityAndGovernance/protectionScopes/compute",
+            "process": "/users/{user_id}/dataSecurityAndGovernance/processContent",
+            "activity": "/users/{user_id}/dataSecurityAndGovernance/activities/contentActivities",
+        },
+        "api_version": "v1.0", "token_scope": "https://graph.microsoft.com/.default",
+        "response": "enforced policy instructions or validated activity receipt; no content logged",
     })
     tree = ast.parse(source)
-    api_versions = [
-        node.value.value for node in ast.walk(tree)
-        if isinstance(node, ast.Assign) and isinstance(node.value, ast.Constant)
-        and any(isinstance(t, ast.Name) and t.id == "API_VERSION" for t in node.targets)
-    ]
+    constants = {
+        target.id: ast.literal_eval(node.value)
+        for node in ast.parse(compliance_source).body if isinstance(node, ast.Assign)
+        for target in node.targets if isinstance(target, ast.Name)
+        and target.id in {"API_VERSION", "GRAPH_SCOPE", "OPERATION_PATHS"}
+    }
     tools = [
         keyword.value.value for node in ast.walk(tree) if isinstance(node, ast.Call)
         and isinstance(node.func, ast.Name) and node.func.id == "ToolCallDetails"
         for keyword in node.keywords
         if keyword.arg == "tool_name" and isinstance(keyword.value, ast.Constant)
     ]
-    require(api_versions == [contract["api_version"]] and tools == [contract["name"]])
+    require(constants == {
+        "API_VERSION": contract["api_version"], "GRAPH_SCOPE": contract["token_scope"],
+        "OPERATION_PATHS": contract["paths"],
+    } and tools == [contract["name"]])
     require(manifest["policy_binding"] == {
-        "id": "example-read-only", "version": 1, "allowed_tools": [contract["name"]],
+        "id": "example-compliance-graph", "version": 2, "allowed_tools": [contract["name"]],
     })
     require(manifest["tenant_eligibility"] == {
         "default": "deny", "allowed_tenants": ["offline-example"],
@@ -128,6 +137,7 @@ def validate_repository(root, artifact=None):
         json.loads((root / "fleet-release.json").read_text()),
         (root / "requirements.txt").read_text(),
         (root / "demo.py").read_text(),
+        (root / "compliance.py").read_text(),
     )
     if artifact is not None:
         with zipfile.ZipFile(artifact) as archive:

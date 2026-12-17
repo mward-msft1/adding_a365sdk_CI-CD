@@ -1,4 +1,4 @@
-name: Agent 365 and Purview demonstration
+name: Agent 365 and Purview Compliance Graph demonstration
 
 on:
   push:
@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
     inputs:
       run_live:
-        description: Validate the tested artifact against a real Purview account
+        description: Submit synthetic content to Purview Compliance Graph (creates compliance records)
         type: boolean
         default: false
 
@@ -37,7 +37,7 @@ jobs:
       - name: Package tested source
         run: |
           mkdir -p dist
-          zip -j dist/agent365-purview.zip demo.py capture.py requirements.txt fleet-release.json
+          zip -j dist/agent365-purview.zip demo.py compliance.py capture.py requirements.txt fleet-release.json
       - name: Security and configuration gate on exact distribution
         run: python validate_fleet.py --artifact dist/agent365-purview.zip
       - name: Bind release metadata to tested artifact and source revision
@@ -88,7 +88,8 @@ jobs:
           client-id: ${{ vars.AZURE_CLIENT_ID }}
           tenant-id: ${{ vars.AZURE_TENANT_ID }}
           allow-no-subscriptions: true
-      - name: Read-only Purview smoke test
+      - name: Purview Compliance Graph synthetic policy and activity smoke test
         env:
-          PURVIEW_ENDPOINT: ${{ vars.PURVIEW_ENDPOINT }}
+          PURVIEW_USER_ID: ${{ vars.PURVIEW_USER_ID }}
+          PURVIEW_APP_ID: ${{ vars.PURVIEW_APP_ID }}
         run: python app/demo.py --live

@@ -7,23 +7,14 @@ import sys
 import unittest
 from contextlib import redirect_stdout
 from importlib.metadata import version
-from unittest.mock import MagicMock, patch
-from urllib.error import HTTPError, URLError
-
+from unittest.mock import patch
 import demo
-from azure.core.exceptions import ClientAuthenticationError
 
 
 class DemoTests(unittest.TestCase):
     def setUp(self):
-        self.endpoint = "https://demo-account.purview.azure.com"
-        self.credential = MagicMock()
-        self.credential.get_token.return_value.token = "test-token"
-
-    def response(self, payload):
-        opener = MagicMock()
-        opener.open.return_value.__enter__.return_value = io.BytesIO(payload)
-        return patch("demo.build_opener", return_value=opener), opener
+        self.user_id = "11111111-1111-4111-8111-111111111111"
+        self.app_id = "22222222-2222-4222-8222-222222222222"
 
     def test_distro_configuration_preserves_console_only_metadata_tracing(self):
         with patch.dict(os.environ, {}, clear=True), \
@@ -97,76 +88,16 @@ with (
         self.assertIn("OFFLINE", result.stdout)
         self.assertEqual(result.stderr, "")
 
-    def test_live_request_uses_documented_path_scope_and_timeout(self):
-        mocked, opener = self.response(b'{"value": [{"name": "test"}]}')
-        with mocked:
-            self.assertEqual(demo.collection_count(self.endpoint + "/", self.credential), 1)
-        self.credential.get_token.assert_called_once_with(demo.PURVIEW_SCOPE)
-        request = opener.open.call_args.args[0]
-        self.assertEqual(
-            request.full_url,
-            self.endpoint + "/account/collections?api-version=2023-10-01-preview",
-        )
-        self.assertEqual(request.get_method(), "GET")
-        self.assertEqual(request.get_header("Authorization"), "Bearer " + "test-token")
-        self.assertEqual(opener.open.call_args.kwargs["timeout"], 30)
-
-    def test_empty_page_is_valid_and_pagination_is_not_followed(self):
-        mocked, opener = self.response(b'{"value": [], "nextLink": "https://example.com"}')
-        with mocked:
-            self.assertEqual(demo.collection_count(self.endpoint, self.credential), 0)
-        opener.open.assert_called_once()
-
-    def test_invalid_endpoints_fail_before_token_acquisition(self):
-        for endpoint in (
-            "", "http://demo.purview.azure.com", "https://example.com",
-            self.endpoint + ".example.com", self.endpoint + "/account",
-            "https://user@demo.purview.azure.com", self.endpoint + ":443",
-            self.endpoint + "?query=1", self.endpoint + "#fragment",
-            self.endpoint + "\n",
-        ):
-            with self.subTest(endpoint=endpoint), self.assertRaises(ValueError):
-                demo.collection_count(endpoint, self.credential)
-        self.credential.get_token.assert_not_called()
-
-    def test_redirects_are_not_followed(self):
-        self.assertIsNone(demo.NoRedirects().redirect_request(
-            None, None, 302, "redirect", {}, "https://example.com"
-        ))
-
-    def test_http_and_network_failures_are_sanitized(self):
-        for error in (
-            HTTPError(self.endpoint, 403, "sensitive response", {}, None),
-            HTTPError(self.endpoint, 302, "sensitive redirect", {}, None),
-            URLError("sensitive connection details"),
-            TimeoutError("sensitive timeout"),
-        ):
-            with self.subTest(error=error), patch("demo.build_opener") as builder:
-                builder.return_value.open.side_effect = error
-                with self.assertRaises(RuntimeError) as raised:
-                    demo.collection_count(self.endpoint, self.credential)
-                self.assertNotIn("sensitive", str(raised.exception))
-
-    def test_authentication_failure_is_sanitized(self):
-        self.credential.get_token.side_effect = ClientAuthenticationError("sensitive token")
-        with self.assertRaisesRegex(RuntimeError, "Azure authentication failed"):
-            demo.collection_count(self.endpoint, self.credential)
-
-    def test_malformed_responses_fail(self):
-        for payload in (b"not json", b"\xff", b"[]", b"{}", b'{"value": null}'):
-            mocked, _ = self.response(payload)
-            with self.subTest(payload=payload), mocked, self.assertRaises(RuntimeError):
-                demo.collection_count(self.endpoint, self.credential)
-
     def test_offline_mode_never_authenticates_or_calls_purview(self):
         with patch("demo.AzureCliCredential") as credential, \
-                patch("demo.collection_count") as call, redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(demo.run_check(), 1)
+                patch("demo.PurviewComplianceClient") as call, \
+                redirect_stdout(io.StringIO()) as output:
+            self.assertEqual(demo.run_check(), "succeeded")
         credential.assert_not_called()
         call.assert_not_called()
-        self.assertIn("OFFLINE (synthetic response; no Azure call)", output.getvalue())
+        self.assertIn("OFFLINE (synthetic interaction; no Microsoft Graph call)", output.getvalue())
 
-    def test_live_mode_requires_a_valid_endpoint(self):
+    def test_live_mode_requires_valid_user_and_application_ids(self):
         with patch("demo.AzureCliCredential") as credential, self.assertRaises(ValueError):
             demo.run_check(live=True)
         credential.assert_not_called()
@@ -179,7 +110,7 @@ with (
 
     def test_custom_capture_is_separate_from_purview_and_tool_payloads(self):
         capture = demo.LocalCapture(demo.CapturePolicy(enabled=True, mode="redacted"))
-        with patch("demo.collection_count") as purview, \
+        with patch("demo.PurviewComplianceClient") as purview, \
                 patch("demo.AzureCliCredential") as credential:
             self.assertEqual(demo.run_custom_operation(capture), "succeeded")
         purview.assert_not_called()
@@ -215,24 +146,93 @@ with (
 
     def test_live_mode_uses_cli_credential_and_real_client(self):
         with patch("demo.AzureCliCredential") as credential, \
-                patch("demo.collection_count", return_value=2) as call, \
+                patch("demo.PurviewComplianceClient") as client, \
                 redirect_stdout(io.StringIO()) as output:
-            self.assertEqual(demo.run_check(live=True, endpoint=self.endpoint), 2)
-        call.assert_called_once_with(
-            self.endpoint, credential.return_value.__enter__.return_value
-        )
+            client.return_value.protect_interaction.side_effect = lambda text, op: op(text)
+            self.assertEqual(demo.run_check(True, self.user_id, self.app_id), "succeeded")
+        self.assertEqual(client.call_args.args[:3], (
+            credential.return_value.__enter__.return_value, self.user_id, self.app_id,
+        ))
+        self.assertTrue(client.call_args.args[3]["operatingSystemSpecifications"]
+                        ["operatingSystemPlatform"])
+        client.return_value.protect_interaction.assert_called_once()
         self.assertIn("LIVE:", output.getvalue())
 
-    def test_cli_missing_live_endpoint_fails_without_authenticating(self):
+    def test_cli_missing_live_user_fails_without_authenticating(self):
         result = subprocess.run(
             [sys.executable, str(Path(demo.__file__)), "--live"],
-            env={**os.environ, "PURVIEW_ENDPOINT": ""},
+            env={**os.environ, "PURVIEW_USER_ID": ""},
             capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 1)
-        self.assertIn("PURVIEW_ENDPOINT must be", result.stderr)
-        self.assertNotIn("Azure authentication failed", result.stderr)
-        self.assertNotIn("check passed", result.stdout)
+        self.assertIn("PURVIEW_USER_ID must be", result.stderr)
+        self.assertNotIn("authentication failed", result.stderr)
+        self.assertNotIn("demo completed", result.stdout)
+
+    def test_real_cli_credential_failure_does_not_log_raw_sdk_error(self):
+        script = """
+import sys
+from unittest.mock import patch
+from azure.core.exceptions import ClientAuthenticationError
+import demo
+sys.argv = ["demo.py", "--live"]
+with patch("azure.identity._credentials.azure_cli.shutil.which", return_value="/test/az"), \
+     patch("azure.identity._credentials.azure_cli._run_command",
+           side_effect=ClientAuthenticationError("private-marker-cli-error")):
+    sys.exit(demo.main())
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True,
+            cwd=Path(demo.__file__).parent,
+            env={**os.environ, "PURVIEW_USER_ID": self.user_id, "PURVIEW_APP_ID": self.app_id},
+            timeout=30,
+        )
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("Graph authentication failed", result.stderr)
+        self.assertNotIn("private-marker", result.stdout + result.stderr)
+        self.assertNotIn("demo completed", result.stdout)
+
+    def test_live_graph_requests_do_not_export_user_content_or_request_metadata(self):
+        script = """
+import json
+from unittest.mock import MagicMock, patch
+from opentelemetry import trace
+with patch("socket.socket.connect", side_effect=AssertionError("network attempt")):
+    import demo
+    import compliance
+    demo.configure_telemetry()
+    credential = MagicMock()
+    credential.get_token.return_value.token = "private-marker-token"
+    responses = []
+    for payload in (
+        {"value": []}, {"id": "receipt-1", "userId": "11111111-1111-4111-8111-111111111111"},
+        {"value": []}, {"id": "receipt-2", "userId": "11111111-1111-4111-8111-111111111111"},
+    ):
+        response = MagicMock(status=200 if "value" in payload else 201, headers={})
+        response.read.return_value = json.dumps(payload).encode()
+        response.__enter__.return_value = response
+        responses.append(response)
+    with patch("compliance.build_opener") as builder:
+        builder.return_value.open.side_effect = responses
+        client = compliance.PurviewComplianceClient(
+            credential, "11111111-1111-4111-8111-111111111111",
+            "22222222-2222-4222-8222-222222222222",
+            {"operatingSystemSpecifications": {
+                "operatingSystemPlatform": "test", "operatingSystemVersion": "test"}},
+        )
+        with trace.get_tracer(__name__).start_as_current_span("controlled-interaction"):
+            assert client.protect_interaction("private-marker-input", lambda _: "private-marker-output")
+        assert builder.return_value.open.call_count == 4
+    trace.get_tracer_provider().shutdown()
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script], capture_output=True, text=True,
+            cwd=Path(demo.__file__).parent, check=True, timeout=30,
+        )
+        self.assertNotIn("private-marker", result.stdout + result.stderr)
+        self.assertNotIn(self.user_id, result.stdout + result.stderr)
+        self.assertNotIn("graph.microsoft.com", result.stdout + result.stderr)
+        self.assertEqual(result.stderr, "")
 
     def test_cli_emits_real_nested_distro_spans(self):
         result = subprocess.run(
@@ -244,8 +244,8 @@ with (
         decoder = json.JSONDecoder()
         spans = []
         # ConsoleSpanExporter is synchronous; status may follow the spans.
-        status = ("OFFLINE (synthetic response; no Azure call): Purview connectivity "
-                  "check passed; first-page collections=1.\n")
+        status = ("OFFLINE (synthetic interaction; no Microsoft Graph call): "
+                  "Compliance Graph demo completed.\n")
         self.assertEqual(output.count(status), 1)
         remaining = output.replace(status, "").strip()
         while remaining.strip():
@@ -254,7 +254,7 @@ with (
             remaining = remaining.lstrip()[end:]
         self.assertEqual(len(spans), 2)
         tool, agent = spans
-        self.assertEqual(tool["name"], "execute_tool purview_list_collections")
+        self.assertEqual(tool["name"], "execute_tool purview_compliance_check")
         self.assertEqual(agent["name"], f"invoke_agent {demo.AGENT_NAME}")
         self.assertEqual(tool["context"]["trace_id"], agent["context"]["trace_id"])
         self.assertEqual(tool["parent_id"], agent["context"]["span_id"])

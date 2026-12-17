@@ -1,15 +1,13 @@
-"""Trace a read-only Purview check with Microsoft OpenTelemetry Distro."""
+"""Trace a synthetic Purview Compliance Graph interaction; offline unless --live."""
 
 import argparse
-import json
+import logging
 import os
-import re
+import platform
 import sys
-from urllib.error import HTTPError, URLError
-from urllib.request import HTTPRedirectHandler, Request as HttpRequest, build_opener
 
 from capture import CapturePolicy, LocalCapture
-from azure.core.exceptions import AzureError
+from compliance import PurviewComplianceClient, validate_configuration
 from azure.identity import AzureCliCredential
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from microsoft.opentelemetry.a365.core import (
@@ -29,8 +27,6 @@ SERVICE_NAMESPACE = "<service-namespace>"
 AGENT_ID = "<agent-id>"
 AGENT_NAME = "<agent-name>"
 
-PURVIEW_SCOPE = "https://purview.azure.net/.default"
-API_VERSION = "2023-10-01-preview"
 OTLP_ENDPOINT_VARIABLES = (
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
@@ -40,10 +36,12 @@ OTLP_ENDPOINT_VARIABLES = (
 
 
 def configure_telemetry():
-    """Keep both offline CI and live Purview checks console-only."""
+    """Keep observability console-only, including during live Compliance Graph checks."""
     # The distro auto-enables OTLP from endpoints, not ENABLE_OTLP_EXPORTER.
     if any(os.environ.get(name) for name in OTLP_ENDPOINT_VARIABLES):
         raise ValueError("Unset OTEL_EXPORTER_OTLP_* endpoints for this console-only demo.")
+    # Identity's default warning includes raw CLI errors; our client reports sanitized failures.
+    logging.getLogger("azure.identity").setLevel(logging.CRITICAL)
     # In 1.6.1, the environment can enable A365 even with a False kwarg.
     os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
     os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
@@ -65,68 +63,38 @@ def configure_telemetry():
     )
 
 
-class NoRedirects(HTTPRedirectHandler):
-    def redirect_request(self, req, fp, code, msg, headers, newurl):
-        return None
-
-
-def validate_endpoint(endpoint):
-    """Allow only account roots in the public Azure Purview cloud."""
-    if not re.fullmatch(
-        r"https://[a-z0-9](?:[a-z0-9-]{1,61}[a-z0-9])?\.purview\.azure\.com/?",
-        endpoint,
-    ):
-        raise ValueError(
-            "PURVIEW_ENDPOINT must be https://<purview-account-name>.purview.azure.com"
-        )
-    return endpoint.rstrip("/")
-
-
-def collection_count(endpoint, credential):
-    """Read one page only; never log the response or bearer token."""
-    endpoint = validate_endpoint(endpoint)
-    try:
-        token = credential.get_token(PURVIEW_SCOPE).token
-    except AzureError:
-        raise RuntimeError("Azure authentication failed; check the CLI login.") from None
-    request = HttpRequest(
-        f"{endpoint}/account/collections?api-version={API_VERSION}",
-        headers={"Authorization": "Bearer " + token, "Accept": "application/json"},
-    )
-    try:
-        with build_opener(NoRedirects()).open(request, timeout=30) as response:
-            body = json.load(response)
-    except HTTPError as error:
-        raise RuntimeError(f"Purview request failed (HTTP {error.code}).") from None
-    except (URLError, TimeoutError, OSError):
-        raise RuntimeError("Purview connection failed; check network access.") from None
-    except (ValueError, UnicodeError):
-        raise RuntimeError("Purview returned invalid JSON.") from None
-    if not isinstance(body, dict) or not isinstance(body.get("value"), list):
-        raise RuntimeError("Purview returned an unexpected collections response.")
-    return len(body["value"])
-
-
-def run_check(live=False, endpoint=""):
+def run_check(live=False, user_id="", app_id="", capture=None):
+    if live:
+        validate_configuration(user_id, app_id)
+    if capture is None:
+        capture = LocalCapture()
     agent = AgentDetails(agent_id=AGENT_ID, agent_name=AGENT_NAME)
     request = Request()
     with InvokeAgentScope.start(request, InvokeAgentScopeDetails(), agent):
         with ExecuteToolScope.start(
-            request, ToolCallDetails(tool_name="purview_list_collections"), agent
+            request, ToolCallDetails(tool_name="purview_compliance_check"), agent
         ):
+            operation = lambda _: run_custom_operation(capture)
             if live:
-                validate_endpoint(endpoint)
                 with AzureCliCredential() as credential:
-                    count = collection_count(endpoint, credential)
+                    client = PurviewComplianceClient(credential, user_id, app_id, {
+                        "operatingSystemSpecifications": {
+                            "operatingSystemPlatform": platform.system(),
+                            "operatingSystemVersion": platform.release(),
+                        },
+                    })
+                    result = client.protect_interaction(
+                        "Check readiness for the Compliance Graph template.", operation,
+                    )
             else:
-                count = 1
-    mode = "LIVE" if live else "OFFLINE (synthetic response; no Azure call)"
-    print(f"{mode}: Purview connectivity check passed; first-page collections={count}.")
-    return count
+                result = operation(None)
+    mode = "LIVE" if live else "OFFLINE (synthetic interaction; no Microsoft Graph call)"
+    print(f"{mode}: Compliance Graph demo completed.")
+    return result
 
 
 def run_custom_operation(capture):
-    """Public, structured demo operation; never pass Purview/tool data to capture."""
+    """Capture only fixed public readiness labels, not Graph inputs or response bodies."""
     prompt = {"intent": "check_readiness"}
     response = {"outcome": "succeeded"}
     capture.record(prompt=prompt, response=response)
@@ -135,7 +103,8 @@ def run_custom_operation(capture):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--live", action="store_true", help="Call Azure using az login.")
+    parser.add_argument("--live", action="store_true",
+                        help="Submit synthetic content to Compliance Graph using az login.")
     args = parser.parse_args()
     try:
         configure_telemetry()
@@ -145,17 +114,19 @@ def main():
               file=sys.stderr)
         return 1
     try:
+        capture = None
         capture = LocalCapture(CapturePolicy.from_environment())
-        run_custom_operation(capture)
+        run_check(args.live, os.environ.get("PURVIEW_USER_ID", ""),
+                  os.environ.get("PURVIEW_APP_ID", ""), capture)
         if capture.policy.enabled:
             print(f"Custom-agent capture: {len(capture.events)} minimized event(s); "
                   "local memory only, no content printed.")
-        capture.clear()
-        run_check(args.live, os.environ.get("PURVIEW_ENDPOINT", ""))
     except (ValueError, RuntimeError) as error:
         print(str(error), file=sys.stderr)
         return 1
     finally:
+        if capture is not None:
+            capture.clear()
         trace.get_tracer_provider().shutdown()
     return 0
 

@@ -1,61 +1,36 @@
-# Add Microsoft OpenTelemetry Distro and Microsoft Purview APIs to CI/CD
+# Agent 365, Purview Compliance Graph, and OpenTelemetry CI/CD template
 
-A runnable Python/GitHub Actions demonstration: instrument an agent operation with
-the **Microsoft OpenTelemetry Distro** (including its Agent 365 scopes), test it without cloud credentials,
-package the tested source, then optionally validate that artifact against a real
-**Microsoft Purview Data Map** account using secretless authentication.
+A copy-and-paste Python/GitHub Actions template for **Microsoft Agent 365
+instrumentation, Microsoft Purview Compliance APIs in Microsoft Graph, and the
+Microsoft OpenTelemetry Distro**. Default CI is offline. An explicitly approved
+live check submits fixed synthetic input/output to Microsoft Graph.
 
-> **Purview lifecycle notice (checked 2026-12-17):** Microsoft is retiring
-> Purview **data governance**, not Purview data security/compliance. New data
-> governance accounts can no longer be created; existing capabilities remain in
-> maintenance through **November 12, 2027**. The optional collections check is
-> for an existing account, not new-customer governance onboarding. See the
-> [Microsoft announcement](https://aka.ms/DG-Deprecation). Fabric migration and
-> Purview data-security/compliance APIs are separate integrations, not implemented here.
-
-For the full development-to-operations cycle, use the
-[platform-neutral release template](DEVOPS.md): verified build artifacts,
-protected staging/production promotion, live application/Purview/Agent 365 gates,
-measured monitoring, and an explicitly approved rollback path.
-Implement the customer adapters before enabling live releases; unfilled adapters
-fail closed. The offline demo itself remains console-only.
+The [full DevOps template](DEVOPS.md) adds immutable artifact promotion,
+protected staging/production, real API/policy/telemetry evidence, measured health
+gates and approved rollback. Customer deployment adapters are intentionally
+unimplemented and fail closed. This repository does not deploy a hosted agent,
+call an AI model, or certify regulatory compliance.
 
 ## Copy-and-paste template setup
 
-Copy this repository into your own repository, preserving the complete directory
-structure, including `.github/workflows/`, `tests/`, and `LICENSE`. The
-[workflow](.github/workflows/ci-cd.yml) is ready to copy unchanged: it reads your
-configuration from GitHub environment **Variables**, not hard-coded credentials.
-Enable GitHub Actions in the destination repository if needed.
+Copy the complete repository, preserving `.github/workflows/`, tests and the
+license. Replace every complete `<placeholder>`, including angle brackets,
+before running a setup command. Never commit credentials or real content.
 
-Replace the complete `<placeholder>` text, including angle brackets, with your
-own value before running a template command. Do not paste real values back into
-this public template or commit credentials.
-Shell templates below use POSIX syntax; the [beginner guide](guide.md) also
-includes PowerShell commands for local setup.
+| Placeholder | Your value |
+| --- | --- |
+| `<github-owner>`, `<repository-name>` | Destination GitHub owner and repository |
+| `<default-branch>` | Actual default branch, protected in your repository |
+| `<azure-client-id>` | Pipeline caller's Entra application/client ID |
+| `<azure-tenant-id>` | Directory containing the caller and target user |
+| `<purview-user-object-id>` | Approved target user's Entra object UUID, not email/UPN |
+| `<purview-protected-app-id>` | Entra application/client UUID targeted by your Purview policies |
+| `<service-name>`, `<service-namespace>` | Non-sensitive console telemetry labels |
+| `<agent-id>`, `<agent-name>` | Non-sensitive offline agent labels, not credentials |
 
-| Placeholder | Your value | Needed for |
-| --- | --- | --- |
-| `<github-owner>` | Your GitHub user or organization name | Clone, GitHub CLI commands, OIDC subject |
-| `<repository-name>` | Your destination repository name | Clone, GitHub CLI commands, OIDC subject |
-| `<default-branch>` | Your repository's actual default branch, for example `main` | Environment branch protection and manual live run |
-| `<azure-client-id>` | Entra application/client ID of the pipeline service principal | Optional live Purview job |
-| `<azure-tenant-id>` | Entra directory/tenant ID containing that application | Optional live Purview job or local Azure CLI sign-in |
-| `<purview-account-name>` | Existing public Azure Purview Data Map account name, without URL/domain | Optional live Purview endpoint |
-| `<service-name>` | Your application's telemetry service name | `SERVICE_NAME` in `demo.py` |
-| `<service-namespace>` | Your application's telemetry service namespace | `SERVICE_NAMESPACE` in `demo.py` |
-| `<agent-id>` | A non-secret identifier for your demo agent | `AGENT_ID` in `demo.py` |
-| `<agent-name>` | A non-secret display name for your demo agent | `AGENT_NAME` in `demo.py` |
+### Run offline
 
-**Offline CI needs no Azure values.** Replace the four telemetry labels at the
-top of `demo.py` to personalize the demo; the tests read those same values.
-Unfilled placeholders are also valid offline labels, so the template remains
-runnable before customization. Keep the example fleet manifest unchanged;
-it is not where you configure real tenant authorization.
-
-### 1. Clone your copy and run offline
-
-POSIX shell (macOS/Linux), with Python 3.12 installed:
+Requires Python **3.12**. From your repository root:
 
 ```bash
 git clone "https://github.com/<github-owner>/<repository-name>.git"
@@ -66,10 +41,11 @@ python -m pip install -r requirements.txt
 python -m pip check
 python -m unittest discover -s tests -v
 python demo.py
+python validate_fleet.py
 ```
 
-To personalize the output, edit only the quoted values in this block near the
-top of `demo.py`, keeping the Python variable names and quotes:
+In `demo.py`, personalize these four values while preserving variable names and
+quotes. Unfilled labels also work offline; tests follow your chosen values.
 
 ```python
 SERVICE_NAME = "<service-name>"
@@ -78,19 +54,57 @@ AGENT_ID = "<agent-id>"
 AGENT_NAME = "<agent-name>"
 ```
 
-For example, replace `<service-name>` with `contoso-readiness` and `<agent-name>`
-with `Readiness Assistant`. Use non-sensitive labels; these values appear in
-console spans. Run the tests and `python demo.py` again after editing. No Azure
-login, real Entra agent identity, token, or endpoint is needed for offline mode.
+Expected status, following two real, correlated distro console spans:
 
-### 2. Optional: fill in the live job's environment variables
+```text
+OFFLINE (synthetic interaction; no Microsoft Graph call): Compliance Graph demo completed.
+```
 
-First complete the [Purview permissions](#3-configure-a-real-purview-account-and-identity). In your destination
-repository, create the GitHub environment **`purview-demo`**, configure required
-reviewers, and restrict deployments to **`<default-branch>`**. See the
-[OIDC and approval prerequisites](#4-configure-github-actions-oidc-and-approvals).
-Then paste these commands into a terminal signed in
-to GitHub CLI, replacing every placeholder:
+Offline mode does not acquire credentials, contact Microsoft Graph, or submit
+telemetry to Agent 365. It demonstrates instrumentation and local readiness
+only, not a remote policy decision. See the [beginner guide](guide.md) for Windows.
+
+### Configure the optional live check
+
+**Live mode sends content and can create compliance records.** Its prompt and
+response are fixed public synthetic readiness strings, not customer input.
+Before enabling it, obtain authorization for the target user/application,
+licensing, content processing/ingestion, retention and policy configuration.
+
+Use the [Purview configuration guidance](https://learn.microsoft.com/en-us/purview/developer/configurepurview)
+and [API tutorial](https://learn.microsoft.com/en-us/purview/developer/use-the-api).
+Configure and assign the intended policies to the actual user and protected app.
+For Entra-application DLP rules, follow the current `New-DlpComplianceRule`
+instructions using `EnforcementPlanes "Application"`; do not copy the deprecated
+`"Entra"` value or assume portal rule creation is supported for that scenario.
+Do not enable tenant-wide content ingestion as a side effect of this template.
+
+The pipeline uses **application permissions** with administrator consent:
+
+| Operation | Least-privileged documented permission |
+| --- | --- |
+| Compute protection scopes | `ProtectionScopes.Compute.User` |
+| Process content | `Content.Process.User` |
+| Create content activity | `ContentActivity.Write` |
+
+Microsoft also documents higher-privileged `.All` alternatives for the first two
+operations; do not grant them automatically. Personal Microsoft accounts are not
+supported. For local delegated testing, confirm the signed-in CLI application's
+consent and the documented delegated permissions separately; application consent
+on your pipeline app does not grant permissions to Azure CLI's delegated identity.
+
+The token resource is **`https://graph.microsoft.com/.default`**. App-only callers
+must use `/users/{user-object-id}`, not `/me`. The protected app ID can differ
+from the calling client ID, but must be the app covered by the approved policy.
+The client accepts nonzero UUIDs only and fixes the host to global-cloud
+`https://graph.microsoft.com`; sovereign-cloud routing is not implemented.
+
+Create a GitHub environment **`purview-demo`**, configure required reviewers,
+prevent self-review where available, and restrict deployments to the exact
+default branch. Protect that branch and review workflow changes. YAML does not
+configure these approval rules; availability depends on your GitHub plan.
+
+Set these non-secret environment **Variables**, not tokens or client secrets:
 
 ```bash
 gh variable set AZURE_CLIENT_ID \
@@ -99,19 +113,16 @@ gh variable set AZURE_CLIENT_ID \
 gh variable set AZURE_TENANT_ID \
   --repo "<github-owner>/<repository-name>" --env "purview-demo" \
   --body "<azure-tenant-id>"
-gh variable set PURVIEW_ENDPOINT \
+gh variable set PURVIEW_USER_ID \
   --repo "<github-owner>/<repository-name>" --env "purview-demo" \
-  --body "https://<purview-account-name>.purview.azure.com"
+  --body "<purview-user-object-id>"
+gh variable set PURVIEW_APP_ID \
+  --repo "<github-owner>/<repository-name>" --env "purview-demo" \
+  --body "<purview-protected-app-id>"
 ```
 
-These are non-secret identifiers and endpoint configuration. Do not add a client
-secret, bearer token, or `.env` file. The commands do not create the Entra
-application, assign Purview permissions, or configure environment protections.
-
-### 3. Optional: copy the Entra federated identity settings
-
-On the Entra application identified by `<azure-client-id>`, add a federated
-identity credential using these fields, replacing the subject placeholders:
+Add a federated identity credential to the Entra application identified by
+`<azure-client-id>`. Replace only the placeholders; issuer/audience are constants:
 
 ```json
 {
@@ -122,483 +133,191 @@ identity credential using these fields, replacing the subject placeholders:
 }
 ```
 
-Keep `purview-demo` unchanged unless you also rename the environment in the
-workflow, GitHub settings, all `--env` arguments, and the OIDC subject. The issuer,
-audience, GitHub variable names and Purview API/scope are protocol/configuration
-constants, **not** placeholders. The workflow discovers your default branch
-automatically; it does not hard-code `main`.
+No Azure subscription is required by these Graph operations. `azure/login`
+therefore uses `allow-no-subscriptions: true`. OIDC establishes caller identity;
+it does not configure Graph permissions, user policy assignments or licensing.
 
-### 4. Optional: run the protected live check
-
-After these prerequisites and the workflow are present on your default branch:
+After merging to your default branch, explicitly dispatch:
 
 ```bash
 gh workflow run ci-cd.yml \
   --repo "<github-owner>/<repository-name>" \
-  --ref "<default-branch>" \
-  --field run_live=true
+  --ref "<default-branch>" --field run_live=true
 ```
 
-Approve the environment deployment in GitHub when prompted. A successful run
-validates Purview connectivity, not remote Agent 365 telemetry ingestion.
+Approve the environment deployment after reviewing the run. Pushes/PRs do not
+run the live job. The live job consumes that run's tested ZIP; it does not rebuild.
+Its traces remain console-only: a successful Graph check does **not** establish
+remote Agent 365 telemetry ingestion.
 
-## 1. Explain the architecture
-
-```text
-Pull request / push
-  -> install distro -> fleet/security gates -> offline tests -> real distro console spans
-  -> source + fleet manifest ZIP -> distribution gate -> immutable Actions artifact
-
-Manual run on the default branch, with run_live=true
-  -> the same CI steps -> protected purview-demo environment approval
-  -> download that run's artifact -> Entra sign-in using GitHub OIDC
-  -> Agent 365 invoke_agent span
-       -> execute_tool span -> GET Purview collections (read-only)
-  -> nonzero exit on authentication, network, HTTP, or response failure
-```
-
-These are separate concerns:
-
-| Component | What this example demonstrates | What it does NOT do |
-| --- | --- | --- |
-| Microsoft OpenTelemetry Distro | Agent 365 invocation/tool spans, correlation and console export | Register/deploy an agent, call a model, or upload telemetry to the Agent 365 service |
-| Purview Data Map API | Authenticated, read-only collection discovery | Scan source code, enforce DLP, apply sensitivity labels, or prove regulatory compliance |
-| GitHub Actions | CI, source packaging, protected promotion and live validation; optional full lifecycle orchestration | Provision or deploy a host without your platform adapter and environment setup |
-
-“Purview APIs” is a family of APIs, not a single endpoint. This sample deliberately
-uses **Azure Purview Data Map account collections**, not Microsoft Graph compliance,
-Microsoft 365 audit/eDiscovery, or Purview data security APIs. Those integrations
-require their own supported endpoints, licenses, permissions and authentication.
-Do not reuse the Data Map token for Microsoft Graph or Agent 365 telemetry.
-
-**The Purview Data Map collections API does not capture custom-agent prompts or
-responses.** It is a separate governance/control-plane integration, and a
-successful call proves connectivity, not consent, eligibility or compliance.
-Prompt/response observability belongs at the application/Agent 365 instrumentation
-boundary. This repository implements only an application-controlled, local-memory
-audit demonstration (`capture.py`), not Purview ingestion or remote Agent 365
-content export. Production export requires a separately approved supported
-service, tenant eligibility/consent and a data-handling review.
-
-## 2. Run the demo locally, without Azure
-
-Requires Python 3.12. Run commands from your checkout root:
-
-```bash
-python -m venv .venv
-source .venv/bin/activate
-python -m pip install -r requirements.txt
-python -m pip check
-python -m unittest discover -s tests -v
-python demo.py
-```
-
-On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` instead.
-The default mode never authenticates or calls Purview. It uses a synthetic
-one-collection result while executing the **real installed Microsoft OpenTelemetry Distro**.
-
-Expected output includes:
-
-```text
-OFFLINE (synthetic response; no Azure call): Purview connectivity check passed; first-page collections=1.
-```
-
-Two JSON spans are printed before the status line: `execute_tool purview_list_collections` and
-`invoke_agent <agent-name>` before customization. They share a trace ID; the tool's
-`parent_id` matches the invocation's span ID. IDs and timestamps vary. Each span identifies
-`telemetry.sdk.name=microsoft-opentelemetry` and the installed distro version.
-
-### How the code integrates the distro
-
-The pinned packages are in `requirements.txt`; the complete implementation is in
-`demo.py`. `configure_telemetry()` initializes one tracing provider through the
-distro; it does not initialize the retired observability SDK alongside it.
-For your own application, copy this initialization template and replace
-`<service-name>` and `<service-namespace>`. In the runnable demo, those values
-come from the editable `SERVICE_NAME` and `SERVICE_NAMESPACE` block:
-
-```python
-import os
-
-from microsoft.opentelemetry import use_microsoft_opentelemetry
-from opentelemetry.sdk.resources import Resource
-
-if any(os.environ.get(name) for name in (
-    "OTEL_EXPORTER_OTLP_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
-    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
-)):
-    raise ValueError("Unset OTLP endpoints for this console-only template.")
-
-os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
-os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
-os.environ["APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED"] = "true"
-use_microsoft_opentelemetry(
-    enable_a365=True,
-    a365_enable_observability_exporter=False,
-    a365_suppress_invoke_agent_input=True,
-    enable_azure_monitor=False,
-    enable_spectra=False,
-    enable_console=True,
-    enable_sensitive_data=False,
-    disable_logging=True,
-    disable_metrics=True,
-    resource=Resource.create({
-        "service.name": "<service-name>",
-        "service.namespace": "<service-namespace>",
-    }),
-)
-```
-
-The Agent 365 scope imports now come from `microsoft.opentelemetry.a365.core`.
-`enable_a365=True` enables those scopes and baggage enrichment; the separate
-exporter setting remains off. The sample disables metrics/log export to preserve
-its existing metadata-only tracing contract, and disables SDK self-telemetry
-(Statsbeat) and remote configuration (OneSettings) to keep offline runs offline.
-The distro automatically enables OTLP when any of
-`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`,
-`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`
-is nonempty. The demo rejects those settings before initialization without
-printing their values. The old `ENABLE_OTLP_EXPORTER=false` switch does **not**
-disable OTLP in this distro.
-
-`run_check()` wraps the operation with `InvokeAgentScope.start(...)`, then wraps
-the API call with `ExecuteToolScope.start(...)`. This is the pattern to move into
-your actual agent's invocation and tool handlers. The CLI shuts down the configured
-tracer provider in `finally`, flushing queued spans even when the check fails.
-The editable `<agent-id>` value is demo metadata, not a registered Entra agent
-identity. Changing it does not register or authorize an agent.
-
-### Migration and verifiable validation
-
-Microsoft recommends the distro for Python; the older
-`microsoft-agents-a365-observability-core` dependency has been removed.
-[Agent 365 SDK 3.0 no longer publishes observability packages](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/sdk-3-0-migration#observability-packages-are-removed).
-Its runtime, tooling and notifications packages are separate capabilities, not
-required dependencies for this observability-only sample. This
-repository pins the published `microsoft-opentelemetry==1.6.1` package, rather
-than assuming the version in the Learn API overview is the latest release.
-The [direct OTel guidance](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/direct-open-telemetry-integration)
-is an exception for integrations that cannot use the distro, not an additional
-pipeline to initialize here.
-
-The commands above are reproducible validation steps. The suite checks actual
-distro span identity/version, exactly two correlated spans, service metadata,
-absence of message content, rejection of all four OTLP endpoint variables, and
-an offline subprocess with DNS/socket and credential acquisition assertions.
-It also retains the existing Purview, capture-privacy and artifact-gate tests.
-GitHub Actions repeats these checks on pushes/PRs; its run logs and validated
-source ZIP are the evidence for that revision.
-
-The protected promotion job installs the same ZIP's dependencies, runs
-`pip check`, and executes the packaged distro offline **before** Azure OIDC
-sign-in. Live Purview access still requires the configured environment and
-approval. Neither offline spans nor a successful Purview call prove Agent 365
-service ingestion. That requires an eligible tenant, registered identity,
-route-appropriate authorization and verification of accepted ingestion results
-and downstream visibility; HTTP 200 alone is insufficient.
-
-### Upstream currency check: 2026-12-17
-
-| Integration | Verified current selection | Authoritative source |
-| --- | --- | --- |
-| Agent 365 observability | SDK 3.0 migration uses the distro, not the deprecated observability packages | [SDK 3.0 migration](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/sdk-3-0-migration) |
-| Microsoft OpenTelemetry Distro | `microsoft-opentelemetry==1.6.1`, latest non-yanked stable PyPI release when checked | [Published release](https://pypi.org/project/microsoft-opentelemetry/1.6.1/) and [PyPI metadata](https://pypi.org/pypi/microsoft-opentelemetry/json) |
-| Purview authentication client | `azure-identity==1.27.1`, latest non-yanked stable PyPI release when checked | [Published release](https://pypi.org/project/azure-identity/1.27.1/) and [PyPI metadata](https://pypi.org/pypi/azure-identity/json) |
-| Purview Account List Collections | `2023-10-01-preview`, newest published account specification when checked; still a preview API | [Specification/default version](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/readme.md) and [operation/schema](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/preview/2023-10-01-preview/account.json) |
-
-The generated [List Collections REST reference](https://learn.microsoft.com/en-us/rest/api/purview/accountdataplane/collections/list-collections)
-still displays `2019-11-01-preview`; the published account specification and
-its default generation tag use `2023-10-01-preview`. This template follows the
-newer specification for the same read-only operation and `value` array response.
-Do not substitute a newer date from another Purview API family, or treat a
-published specification as proof that your account accepts the request.
-
-These are dated checks, not a promise of future currency or live tenant validation.
-Before each dependency/API upgrade, review the first-party release/specification,
-update `requirements.txt` and `fleet-release.json` together, and rerun the documented
-tests, exact-package validation and protected live checks. Keep distro-compatible
-transitive OpenTelemetry dependencies; do not force unrelated newer versions past
-its dependency constraints. Assess the data-governance retirement before any new
-customer adoption.
-
-### Opt-in custom-agent capture (offline, local memory only)
-
-Capture is **disabled by default**, independently of SDK span instrumentation.
-The separate `run_custom_operation()` example uses only public, fixed readiness
-labels, never Purview inputs, responses, credentials or tool arguments.
-
-| Non-secret variable | Default | Allowed values |
-| --- | --- | --- |
-| `AGENT_CAPTURE_ENABLED` | `false` | `true`, `false` (exact lowercase) |
-| `AGENT_CAPTURE_MODE` | `metadata-only` | `metadata-only`, `redacted` |
-| `AGENT_CAPTURE_SAMPLE_RATE` | `1` | Finite number from `0` to `1`; `0` drops all events |
-
-For a single opt-in run (POSIX shell; no Azure credentials or `.env` file):
-
-```bash
-AGENT_CAPTURE_ENABLED=true AGENT_CAPTURE_MODE=redacted AGENT_CAPTURE_SAMPLE_RATE=1 python demo.py
-```
-
-PowerShell: set `$env:AGENT_CAPTURE_ENABLED = "true"` and
-`$env:AGENT_CAPTURE_MODE = "redacted"`, run `python demo.py`, then remove the
-variables with `Remove-Item Env:AGENT_CAPTURE_ENABLED, Env:AGENT_CAPTURE_MODE`.
-Metadata-only mode retains operation/mode labels without inspecting content.
-Redacted mode retains only the exact `intent=check_readiness` and
-`outcome=succeeded|failed` vocabulary. Everything else is replaced with
-`[REDACTED]`; other fields, including names, email, authorization, passwords,
-tokens, tool arguments and Purview bodies, are dropped without traversal.
-**This is deliberately not free-text transcription**: regex redaction cannot
-guarantee removal of arbitrary credentials from natural language. Extending this
-vocabulary or capturing free text requires a new privacy/security review.
-
-`LocalCapture.record(prompt=..., response=...)` stores at most 100 minimized
-events per instance in memory; `events` returns a defensive snapshot and `clear()`
-discards retained records. The CLI prints only the event count, then clears the
-buffer. It never attaches capture content to SDK spans or writes files/network
-requests. Invalid configuration disables capture; sampling/minimization failures
-silently drop the event without failing the operation or logging exception text.
-No durable audit, retention enforcement service, or exporter is implemented.
-
-**Prompts and responses can contain personal, confidential or regulated data.**
-Before any production capture, require data minimization, tenant consent and
-eligibility, approved destinations/regions, least-privilege access, deletion and
-retention policies, and access-controlled audit evidence. Keep credentials out
-of capture entirely. See guide section 20 for capture rollout and rollback gates.
-
-## 3. Configure a real Purview account and identity
-
-Use an existing non-production **public Azure** Purview account with Data Map collections.
-This sample accepts only `https://<purview-account-name>.purview.azure.com` account roots;
-sovereign-cloud endpoints and the unified governance endpoint format are not
-implemented. The collections endpoint uses the documented preview API version:
-
-```http
-GET https://<purview-account-name>.purview.azure.com/account/collections?api-version=2023-10-01-preview
-Authorization: <bearer authorization value>
-Accept: application/json
-```
-
-`AzureCliCredential` requests `https://purview.azure.net/.default`. The code reads
-only the **first page** of `value`, reports its count, and does not follow
-`nextLink`. An empty list is a valid connectivity result. This is not a full
-catalog inventory or a policy evaluation.
-
-1. Create or choose an Entra application/service principal for the pipeline.
-2. Have a Purview administrator review the endpoint's authorization requirements.
-   The [collections API tutorial](https://learn.microsoft.com/en-us/purview/legacy/tutorial-metadata-policy-collections-apis#microsoft-purview-catalog-collections-api-reference-summary)
-   specifies **Collection Admin**, whereas the
-   [portal role guide](https://learn.microsoft.com/en-us/purview/data-map-domains-collections-manage#roles)
-   describes Data Reader access to collections. Do not assume portal access proves
-   this REST operation is authorized: Data Reader-only access has not been
-   tenant-validated here. Establish the least privilege that actually authorizes
-   this GET in your non-production account; elevated assignments require explicit
-   administrator review, never automatic escalation. Azure subscription Reader
-   alone does not grant Data Map data-plane access.
-3. Ensure the runner can reach the account. For a private endpoint or restricted
-   account, use a trusted self-hosted runner with appropriate routing and DNS;
-   do not weaken the account firewall for this demo.
-4. Configure the federated identity and environment below. Allow time for role
-   assignment propagation.
-
-For an interactive local check, install Azure CLI, sign in as a user with the
-corresponding Purview permissions, and run:
+For an approved local application/service-principal sign-in using your chosen
+secretless mechanism, or a separately consented delegated CLI identity:
 
 ```bash
 az login --tenant "<azure-tenant-id>" --allow-no-subscriptions
-export PURVIEW_ENDPOINT="https://<purview-account-name>.purview.azure.com"
+export PURVIEW_USER_ID="<purview-user-object-id>"
+export PURVIEW_APP_ID="<purview-protected-app-id>"
 python demo.py --live
 ```
 
-PowerShell uses `$env:PURVIEW_ENDPOINT = "https://<purview-account-name>.purview.azure.com"`.
-The sample intentionally uses only `AzureCliCredential`, not an implicit credential
-chain. GitHub Actions establishes that CLI session with `azure/login`.
+The interactive `az login` command is delegated, not a reproduction of pipeline
+application authentication. The client always requests the Graph scope through
+`AzureCliCredential`; investigate consent/identity instead of weakening gates.
 
-## 4. Configure GitHub Actions OIDC and approvals
+## Implemented Compliance Graph flow
 
-The workflow is `.github/workflows/ci-cd.yml`. Normal push/PR runs need **no
-Azure configuration**. For the opt-in live job:
+[`compliance.py`](compliance.py) uses these **Microsoft Graph v1.0 POST** paths:
 
-1. In repository **Settings → Environments**, create `purview-demo`.
-2. Add required reviewers and restrict deployment branches to the default branch.
-   Configure these protections before enabling live runs; declaring an environment
-   in YAML alone does not enforce reviewer approval. Protection availability
-   depends on your GitHub plan and repository visibility.
-3. Under that environment's **Variables**, set:
+```text
+/users/{user_id}/dataSecurityAndGovernance/protectionScopes/compute
+/users/{user_id}/dataSecurityAndGovernance/processContent
+/users/{user_id}/dataSecurityAndGovernance/activities/contentActivities
+```
 
-   | Variable | Value |
-   | --- | --- |
-   | `AZURE_CLIENT_ID` | `<azure-client-id>` |
-   | `AZURE_TENANT_ID` | `<azure-tenant-id>` |
-   | `PURVIEW_ENDPOINT` | `https://<purview-account-name>.purview.azure.com` |
+`dataSecurityAndGovernance` is Microsoft's required Graph URL namespace and
+cannot be renamed. All integrations in this template target Compliance Graph.
 
-   These identifiers are configuration, not client secrets. No subscription ID is
-   required because this check only calls the Purview data plane.
-4. On the Entra application, add a federated identity credential:
+For each interaction, the client:
 
-   | Field | Exact value |
-   | --- | --- |
-   | Issuer | `https://token.actions.githubusercontent.com` |
-   | Subject | `repo:<github-owner>/<repository-name>:environment:purview-demo` |
-   | Audience | `api://AzureADTokenExchange` |
+1. Computes `uploadText` protection scopes for the user and protected app.
+2. Enforces applicable scope actions, then evaluates content with the returned
+   ETag in `If-None-Match`. With no applicable scope, creates a content activity.
+3. Only after the input gate succeeds, invokes the supplied operation.
+4. Repeats the gate for `downloadText` before returning the operation's output.
 
-   Replace the owner/repository placeholders with your destination repository.
-   Because the job uses an environment, its subject is
-   **environment-based**, not `ref:refs/heads/main`. The workflow condition and
-   environment branch rules separately constrain the branch.
-5. On the default branch, open **Actions → Agent 365 and Purview demonstration
-   → Run workflow**, select `run_live`, then approve the environment deployment.
+Input/output share a fresh conversation correlation UUID and use sequence 0/1
+with different content-entry UUIDs. Requests include required activity, content,
+device, protected-application and integrating-application metadata.
+The demo identifies the actual runner OS; it does not claim that a runner is
+the end user's managed device. Production callers must supply accurate,
+approved device context and replace the template app name/version as appropriate.
 
-The live job depends on successful CI, downloads only **that run's tested
-artifact**, installs its requirements, signs in via OIDC, and runs
-`python app/demo.py --live` after dependency and offline smoke checks. `id-token: write` is scoped to this job; PR CI
-has only read access to repository contents and cannot trigger the live job.
-Actions are pinned to commit SHAs, and checkout does not persist credentials.
+**Decision behavior:** the most restrictive matching execution mode wins.
+`restrictAccess`/`block` stops release; `audit` is nonblocking.
+`warn` fails closed because this template has no user acknowledgment/override UI.
+Unknown actions/modes, invalid app locations, missing ETags, processing errors,
+malformed responses and incomplete inline decisions fail explicitly.
+A `modified` scope state causes bounded recomputation and reevaluation; repeated
+changes fail. This is not an idempotency guarantee or a general HTTP retry policy.
 
-### Where actual deployment fits
+`processContent` HTTP **202/204** responses are accepted only for
+`evaluateOffline`, never as an inline allow decision. They establish submission
+acceptance, **not final policy evaluation**. The client does not poll asynchronous
+results. A 200 evaluation must include valid state/actions and no processing
+errors. An activity submission needs HTTP **201**, a nonempty receipt ID and the
+matching user ID; raw response content is not logged.
 
-There is no deployable service in this starter repository. The protected job is
-an **artifact promotion / environment-validation demonstration**, not a claim
-that an agent has been hosted. For an executable platform-neutral lifecycle,
-`.github/workflows/release.yml` consumes a successful default-branch CI artifact
-and uses `devops.py` plus your `devops_adapter.py` implementation. It gates staging,
-production, live API/Agent 365 evidence, measured health and manual rollback.
-See [DEVOPS.md](DEVOPS.md) for all placeholders, adapter contracts, hosted SDK
-initialization, trust configuration, commands and verification limits.
+The conditional activity path follows Microsoft's tutorial: do not automatically
+submit a second duplicate activity after every evaluation. A live smoke run with
+policies can therefore use only `processContent`, not `contentActivities`.
+The full release adapter must separately exercise an approved activity case.
 
-In an existing application pipeline:
+### Activity request documentation discrepancy
 
-1. Instrument your real agent and tools using the same SDK scopes.
-2. Build and test the application's immutable deployable artifact/container.
-3. Promote that exact artifact into a protected staging environment and use your
-   existing deployment command for App Service, Container Apps, AKS, etc.
-4. Run this read-only check as an integration prerequisite or post-deploy smoke
-   test. Separately exercise the deployed agent's health and behavior.
-5. Gate production promotion on your actual governance requirements and approvals.
-   Define explicit policy assertions against the appropriate supported Purview
-   API; a successful collections request is **not** a compliance pass.
+The Learn create-activity HTTP example currently uses `contentToProcess`, while
+the [contentActivity resource](https://learn.microsoft.com/en-us/graph/api/resources/contentactivity?view=graph-rest-1.0)
+and [official Python SDK model](https://github.com/microsoftgraph/msgraph-sdk-python/blob/main/msgraph/generated/models/content_activity.py)
+serialize the entity field **`contentMetadata`**. The
+[official request builder](https://github.com/microsoftgraph/msgraph-sdk-python/blob/main/msgraph/generated/users/item/data_security_and_governance/activities/content_activities/content_activities_request_builder.py)
+posts that entity. This template follows the resource/SDK serialization; it does
+not retry with a speculative alternate body that could duplicate records.
+This discrepancy requires confirmation in your approved tenant.
 
-The example pins direct dependencies but packages **source**, not a locked,
-hermetic runtime. For production, use your approved dependency lock/hash process,
-vulnerability scanning, signed artifacts and deployment tooling.
+## Integrate a real application
 
-### Secure custom-agent fleet delivery
+Use the same gate around the actual input-consuming operation, not around an
+already completed call:
 
-CI/CD is the delivery mechanism for packaging and deploying **approved SDK
-versions, non-secret configuration, policy bindings, and tool contracts** across
-custom-agent fleets. This repository packages those inputs together in
-`agent365-purview.zip`; it does not deploy or enforce policy on running agents.
-The separate release workflow performs platform operations only after you
-implement the explicit customer adapters and configure protected environments.
+```python
+from compliance import PurviewComplianceClient
 
-`fleet-release.json` is a secret-free, **non-production example**, not a tenant
-authorization or a production approval. It binds the pinned dependencies to the
-read-only tool contract and policy, denies tenants by default (only the synthetic
-`offline-example` label is listed), and declares rollout, monitoring, rollback,
-and audit requirements. The vault URI is a placeholder; no vault call is made.
-The demo does not load this manifest at runtime.
 
-`python validate_fleet.py` scans tracked files and checks the narrow example
-schema, SDK pins, safe configuration, tool name/API version in source, policy
-binding, disabled-by-default `capture_policy`, and lifecycle requirements.
-The capture policy declares mode, sampling, ephemeral retention classification
-and the sole allowed destination, `local-memory`; endpoints and extra policy
-fields are rejected. CI runs capture privacy/failure tests before packaging
-`capture.py` with the source and manifest. CI also runs
-`python validate_fleet.py --artifact dist/agent365-purview.zip` **before upload**:
-the ZIP must contain exactly the four approved files, byte-for-byte identical to
-the checked source. Extra files (including `.env.example`), duplicate entries,
-changed contents, and missing files fail the gate.
+def run_protected(credential, user_id, app_id, device_metadata, prompt, operation):
+    client = PurviewComplianceClient(credential, user_id, app_id, device_metadata)
+    return client.protect_interaction(prompt, operation)
+```
 
-The scanner rejects tracked `.env`, `.env.*`, and `*.env` files, except a
-non-secret `.env.example`, and detects common credential assignments, private
-keys, GitHub/AWS token formats, and shared-key/SAS patterns in tracked files and
-package contents. Failures never echo matched values. It is a heuristic guard,
-not proof that arbitrary text contains no secrets; retain human review and
-platform secret scanning. Stage newly added files before running the tracked-file
-check locally. Ignore rules alone do not protect already-tracked files.
+`operation(prompt)` must return text and must not release its output elsewhere
+before the output gate. An input block prevents the operation; an output block
+cannot undo external side effects already performed by the operation.
+Review tool authorization, side effects, streaming, files and error paths
+separately. This text-only template is not complete coverage for every app channel.
+Use approved short-lived credentials and data-handling policies in the hosted
+application. Do not copy the offline labels as tenant authorization.
 
-**Never commit secrets in `.env` files, and never package or distribute secret
-`.env` files in artifacts, images, or deployment bundles.** Pipeline environment
-variables may carry non-secret settings such as endpoint URLs and tenant/client
-identifiers. Agents should retrieve secrets at runtime from a managed vault
-(for example Azure Key Vault) using their own workload identity/managed identity,
-not a client secret. GitHub OIDC authenticates the pipeline; it is not the hosted
-agent's identity. This read-only demo needs no vault secrets and retains its
-existing CLI/OIDC authentication.
+## Telemetry and local-capture boundaries
 
-For a real fleet, follow the [beginner fleet lifecycle steps](guide.md#19-adapt-the-demo-to-a-real-custom-agent-fleet):
+The distro enables actual Agent 365 `InvokeAgentScope` / `ExecuteToolScope`
+instrumentation through `microsoft.opentelemetry.a365.core`.
+`use_microsoft_opentelemetry()` returns `None`; it is not a success boolean.
+The public distro package replaces the discontinued observability-specific
+Agent 365 packages. Runtime, tooling and notification SDK capabilities are
+separate and not used by this readiness example.
 
-1. Build an immutable, signed, digest-addressed artifact with approved SDK locks,
-   configuration, versioned policy bindings and tool contracts.
-2. Validate compatibility, security, behavior and tenant eligibility; deny unknown
-   tenants and stop on missing evidence.
-3. Promote the **same digest** through protected canary, pilot and broad rings,
-   with approvals and health gates between environments.
-4. Monitor health, error rate, latency, policy denials and correlated telemetry;
-   halt on regression.
-5. Roll back the whole bundle to the last approved artifact after rechecking
-   eligibility, policy validity and data compatibility.
-6. Retain digest, commit, validation, eligibility, approval, ring, monitoring and
-   rollback decisions in access-controlled audit records.
+`demo.py` forces `ENABLE_A365_OBSERVABILITY_EXPORTER=false`, disables SDK
+self-telemetry/remote configuration, Azure Monitor and Spectra, suppresses agent
+input, and disables sensitive-data collection/logs/metrics.
+Nonempty `OTEL_EXPORTER_OTLP_*` endpoint variables are rejected before setup;
+the distro can enable OTLP from endpoints regardless of an obsolete exporter flag.
+Credential and Graph transport instrumentation is suppressed to avoid recording
+user-specific URLs, headers or content. The demo also suppresses Azure Identity's
+raw credential warnings and reports sanitized failures instead. Hosted integrations
+must review their credential logging as well. Do not enable HTTP body/debug logging.
 
-Local metadata/security checks, protected Purview connectivity validation and
-the platform-neutral release/evidence/health gates are implemented here.
-Real eligibility queries, deployments, monitoring queries, rollback operations,
-and long-term audit storage must be connected to your organization's systems
-through reviewed adapters before any production use.
+`capture.py` is a separate, optional, bounded **local-memory** demonstration.
+It captures only fixed allowlisted public readiness fields, supports sampling
+and metadata-only/redacted modes, clears on completion, and has no network/file
+sink. Example local opt-in:
 
-## 5. Present a short demonstration
+```bash
+AGENT_CAPTURE_ENABLED=true AGENT_CAPTURE_MODE=redacted \
+  AGENT_CAPTURE_SAMPLE_RATE=1 python demo.py
+```
 
-1. Explain the separation between agent observability, Purview governance, and
-   deployment orchestration using the table above.
-2. Run the tests and offline CLI; point out the nested, correlated SDK spans.
-3. Show a push/PR workflow: tests and packaging run without tenant credentials.
-4. Show the protected manual run and explain the environment-bound OIDC trust.
-5. Run the live check; show only status and first-page count, not catalog contents.
-6. Demonstrate failure handling safely with a missing `PURVIEW_ENDPOINT`:
-   `--live` fails with a nonzero exit before credential acquisition. Do not remove
-   real production permissions to demonstrate a failure.
+**`AGENT_CAPTURE_ENABLED=false` does not disable explicit live Graph content
+submissions.** Conversely, local capture is not Graph ingestion or remote
+Agent 365 prompt/response export. Console labels and trace IDs may still be
+sensitive in your deployment. For approved hosted Agent 365 export and its
+separate S2S token resource, use [DEVOPS.md](DEVOPS.md#4-integrate-the-hosted-application-with-the-distro).
 
-## Security and troubleshooting
+## CI, packaging, release and rollback
 
-- Tokens, collection names, response bodies, prompts and tool arguments are not
-  logged. Invocation input capture is suppressed. Treat CI logs and telemetry as
-  potentially sensitive if you extend the sample; do not add raw response dumps.
-- HTTPS account-host validation happens before token acquisition. Redirects are
-  rejected so credentials cannot be forwarded to another host. Calls time out
-  after 30 seconds; failures stop the job rather than silently passing.
-- **401/authentication failure:** verify tenant, client ID, OIDC subject/audience,
-  and the CLI login. Do not print tokens to debug.
-- **403:** check Data Map collection roles, assignment propagation and account
-  network restrictions. Azure control-plane RBAC is not a substitute.
-- **Connection failure:** check private DNS, routing, firewall and runner access.
-- **404/unsupported API:** verify that this is a Data Map account endpoint and
-  supports the specified collections preview API.
-- **Live job skipped:** it runs only on a manual dispatch from the repository's
-  default branch with `run_live=true`.
-- **Telemetry configuration failure:** unset all four `OTEL_EXPORTER_OTLP_*`
-  endpoint variables above. Remote export is intentionally rejected by this demo.
-- **No Agent 365 portal telemetry:** expected. This demo forces console-only
-  export. A production integration needs separate Agent 365 onboarding,
-  tenant/agent identity and an authorized exporter token resolver for the
-  observability resource. Do not simply reuse the Purview credential scope or
-  synthetic ID; follow the distro and authentication guidance below.
+CI checks dependencies, source/manifest/tool compatibility, credential patterns,
+mocked Graph enforcement, offline no-network behavior and real nested distro
+spans. The source ZIP contains exactly `demo.py`, `compliance.py`, `capture.py`,
+`requirements.txt` and `fleet-release.json`.
 
-## References
+The fleet schema is **2**; release provenance metadata remains schema **1**.
+The manifest is explicitly non-production, with deny-default synthetic tenant
+eligibility, disabled local capture and example rollout/rollback/audit contracts.
+It does not provision policies, permissions, a vault, deployment rings or monitoring.
+The credential-pattern gate is not a replacement for a complete secret scanner.
 
-- [Microsoft OpenTelemetry Distro integration](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/microsoft-opentelemetry?tabs=python)
-- [Direct OTel integration and ingestion validation](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/direct-open-telemetry-integration)
-- [Python distro reference](https://learn.microsoft.com/en-us/python/api/opentelemetry-python/opentelemetry-overview)
-- [Pinned Python distro release](https://pypi.org/project/microsoft-opentelemetry/1.6.1/)
-- [Python distro configuration and self-telemetry opt-out](https://github.com/microsoft/opentelemetry-distro-python/blob/main/README.md)
-- [Azure Monitor remote configuration opt-out implementation](https://github.com/Azure/azure-sdk-for-python/blob/main/sdk/monitor/azure-monitor-opentelemetry-exporter/azure/monitor/opentelemetry/exporter/_configuration/_state.py)
-- [Agent 365 observability authentication](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/observability-authentication-setup)
-- [Agent 365 SDK 3.0 migration](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/sdk-3-0-migration)
-- [Purview collections API specification and endpoint](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/preview/2023-10-01-preview/account.json)
-- [Purview Data Map roles and retirement notice](https://learn.microsoft.com/en-us/purview/data-map-domains-collections-manage)
-- [Purview data governance retirement announcement](https://aka.ms/DG-Deprecation)
-- [Pinned Azure Identity release](https://pypi.org/project/azure-identity/1.27.1/)
-- [Azure Identity AzureCliCredential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.azureclicredential)
-- [GitHub OIDC with Azure](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-azure)
+The [release workflow](.github/workflows/release.yml) validates source-run identity,
+default branch and both archive/payload digests. Customer adapters must implement
+eligibility, deployment, actual Compliance Graph allow/block/activity evidence,
+Agent 365 ingestion and downstream visibility, deployment-filtered health and
+rollback history. Empty/missing/synthetic live evidence fails by default.
+See [DEVOPS.md](DEVOPS.md) before enabling it.
+
+## Upstream currency check: 2026-12-17
+
+| Component | Verified selection and source |
+| --- | --- |
+| Microsoft OpenTelemetry Distro | Latest stable `1.6.1`: [PyPI](https://pypi.org/project/microsoft-opentelemetry/), [Microsoft guide](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/microsoft-opentelemetry?tabs=python) |
+| Azure Identity | Latest stable `1.27.1`: [PyPI](https://pypi.org/project/azure-identity/) |
+| Agent 365 SDK | [3.0 migration guidance](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/sdk-3-0-migration); observability moved to the distro, not an additional obsolete observability dependency |
+| Purview Compliance integration | Documented Graph **v1.0**, not beta: [overview](https://learn.microsoft.com/en-us/purview/developer/microsoft-purview-sdk-documentation-overview), [compute](https://learn.microsoft.com/en-us/graph/api/userprotectionscopecontainer-compute?view=graph-rest-1.0), [process](https://learn.microsoft.com/en-us/graph/api/userdatasecurityandgovernance-processcontent?view=graph-rest-1.0), [activities](https://learn.microsoft.com/en-us/graph/api/activitiescontainer-post-contentactivities?view=graph-rest-1.0) |
+
+Direct dependencies are pinned for repeatability; transitive dependencies are not
+a fully locked production supply chain. Before updating, recheck official release
+metadata, API permissions/schemas and runtime initialization, update pins and
+manifest together, then rerun the tests and exact-package gates.
+
+**Verification limits:** source contracts and synthetic/mocked behavior are
+testable here. No tenant licensing/consent, real Graph execution or activity-body
+acceptance, assigned DLP policy, Audit/eDiscovery/report visibility, hosted Agent
+365 ingestion, deployment or rollback has been established by offline CI.
+HTTP acceptance alone is not downstream compliance evidence; reports can be delayed
+by at least a day. Customer staging validation and authoritative record queries
+remain mandatory before production.

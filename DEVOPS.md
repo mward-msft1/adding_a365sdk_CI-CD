@@ -8,14 +8,12 @@ eligibility, API, telemetry, approval-history, and monitoring systems.
 Every shipped adapter raises `NotImplementedError`; missing implementation or
 evidence fails the release instead of pretending that deployment succeeded.
 
-**Purview scope/lifecycle:** this template's Purview check targets an existing
-public-Azure Data Map account, not Purview data-security/compliance APIs.
-Microsoft has stopped new data-governance account creation and is retiring those
-capabilities on **November 12, 2027**; data security/compliance is unaffected.
-Review the [announcement](https://aka.ms/DG-Deprecation) and
-[dated upstream verification](README.md#upstream-currency-check-2026-12-17).
-A greenfield customer needs a separately reviewed, supported governance or
-data-security/compliance integration; replacing a URL is not a migration.
+**Purview integration:** Microsoft Graph v1.0 policy evaluation and compliance
+activity submission, with explicit target user/application IDs and the
+`https://graph.microsoft.com/.default` token resource. These are content-submitting
+POST operations, not read-only connectivity probes. Review the
+[permissions, processing behavior and source discrepancy](README.md#implemented-compliance-graph-flow)
+before implementing live validation.
 
 The existing `demo.py` stays console-only and safe for offline development.
 The release template validates a real, separately instrumented application.
@@ -91,7 +89,7 @@ All functions receive a read-only `release` mapping containing:
 | `authenticate(release)` | Establish short-lived provider access through this job's workload identity; return no credentials. |
 | `check_eligibility(release)` | Check the actual target tenant, onboarding/license assignment, route-specific consent/permissions, identity, release/policy compatibility and data boundaries. Return exactly `eligible` (a verified boolean) and `reference` (an opaque decision record ID). |
 | `deploy(release)` | Deploy the exact artifact plus approved runtime configuration; return exactly `deployment_id` and `artifact_sha256` observed at the target. |
-| `validate(release, deployment_id)` | Exercise the deployed application and Purview API, collect a real ingestion response, and query downstream visibility; return the fields below. |
+| `validate(release, deployment_id)` | Exercise deployed application and Compliance Graph allow/block/activity cases, collect a real Agent 365 ingestion response, and query downstream visibility; return the fields below. |
 | `monitor(release, deployment_id)` | Query real, fresh metrics filtered to the deployment, environment and digest; return the fields below. |
 | `authorize_rollback(release)` | Query the real production approval history and current revocation/compatibility state. Return exactly `previously_approved`, `compatible`, `revoked` (booleans) and an opaque `reference`. |
 | `rollback(release)` | Restore the approved artifact/configuration/policy bundle without rebuilding or reverting rotated secrets; return the same fields as `deploy`. |
@@ -119,13 +117,26 @@ if they were observations**.
 | Field | Required evidence |
 | --- | --- |
 | `application_api_ok` | Actual application health/behavior/contract assertions passed |
-| `purview_api_ok` | The documented read-only collections API passed with the intended identity; never equate this with compliance |
+| `purview_api_ok` | Documented Graph v1.0 operations succeeded with the intended caller, user and protected app |
+| `purview_policy_enforced` | Actual assigned policies allowed an approved case and blocked a controlled disallowed case before input consumption/output release |
+| `purview_activity_accepted` | A separately approved synthetic activity returned 201 with a receipt ID and matching target user |
 | `artifact_sha256`, `environment` | Release identity observed at the deployed target |
 | `trace_id` | The stage's fresh `validation_trace_id`, propagated into a real deployed operation using W3C trace context |
 | `span_id` | Nonzero 16-character lowercase hex ID of that deployed operation's span |
 | `visible_trace_id`, `visible_span_id` | Matching IDs actually found downstream, not just emitted locally |
 | `ingestion_span_id` | Known span ID covered by the real ingestion acceptance receipt |
 | `ingestion_response` | Parsed Agent 365 response body, used only in memory by the gate |
+
+Empty protection scopes or a successful HTTP request alone cannot establish
+`purview_policy_enforced`. The smoke CLI conditionally creates activities only
+when no evaluation scope applies; it is not the complete release acceptance
+suite. Exercise policy enforcement and explicit `record_activity()` separately
+with approved synthetic fixtures. An `evaluateOffline` 202/204 response is not a
+completed inline verdict. Warning/override UI is unsupported and fails closed.
+API acceptance does not independently prove Audit/eDiscovery/report visibility
+or retention. Query those authoritative systems separately under your approved
+validation/retention plan; reporting can take at least a day. Do not fabricate an
+immediate analytics query or mark a missing record as verified.
 
 The gate requires nonempty `results`, nonempty sinks for each result, every
 reported sink's `status` equal to `sent`, and
@@ -195,7 +206,8 @@ Set these **non-secret environment Variables** separately for staging/production
 | --- | --- |
 | `DEPLOYMENT_TARGET` | `<platform-specific-target-id>` |
 | `APPLICATION_ENDPOINT` | `https://<deployed-application-host>` |
-| `PURVIEW_ENDPOINT` | `https://<purview-account-name>.purview.azure.com` for an existing account |
+| `PURVIEW_USER_ID` | `<purview-user-object-id>`: approved target user's nonzero Entra object UUID |
+| `PURVIEW_APP_ID` | `<purview-protected-app-id>`: application/client UUID covered by Purview policies |
 | `AGENT365_TENANT_ID` | `<eligible-tenant-id>` |
 | `AGENT365_AGENT_ID` | `<registered-agent-app-id>` |
 | `RELEASE_MAX_ERROR_RATE` | `<maximum-error-fraction-0-to-1>` |
@@ -273,8 +285,8 @@ Supply a synchronous `(agent_id, tenant_id) -> access-token-string` resolver
 backed by your approved credential library, with refresh/caching, tenant/agent
 validation and sanitized failure handling. Do not copy a static token or reuse
 the Purview token. For app-only export the observability resource scope is
-`api://9b975845-388f-4429-889e-eab1ef63949c/.default`; Purview uses
-`https://purview.azure.net/.default`. Blueprint-derived agent identities need
+`api://9b975845-388f-4429-889e-eab1ef63949c/.default`; Compliance Graph uses
+`https://graph.microsoft.com/.default`. Blueprint-derived agent identities need
 their documented two-step exchange; a pipeline OIDC login is not that exchange.
 Registered Agent 365 instances and standard app registrations have different
 S2S permission/consent requirements. If using OBO, use its supported delegated
@@ -298,14 +310,18 @@ def run_instrumented_operation(operation, agent_id, tenant_id):
     with BaggageBuilder().tenant_id(tenant_id).agent_id(agent_id).build():
         with InvokeAgentScope.start(request, InvokeAgentScopeDetails(), agent):
             with ExecuteToolScope.start(
-                request, ToolCallDetails(tool_name="purview_list_collections"), agent,
+                request, ToolCallDetails(tool_name="purview_compliance_check"), agent,
             ):
                 return operation()
 ```
 
-`operation` must perform the real, read-only Purview call, with endpoint validation,
-correct identity/scope, timeouts, redirect refusal and sanitized errors as in
-`demo.collection_count`. Wrap other real application tools with their own reviewed
+`operation` must wrap the input-consuming handler using
+`PurviewComplianceClient.protect_interaction()` from `compliance.py`, with the
+approved Graph credential, user/app and accurate device metadata. The input gate
+precedes consumption and the output gate precedes release; an output block cannot
+undo prior external side effects. Keep content processing/retention authorization
+separate from telemetry consent. `AGENT_CAPTURE_ENABLED=false` does not disable
+explicit Graph submissions. Wrap other application tools with their own reviewed
 contracts/names. Configure W3C incoming context extraction in your application
 framework so the release probe's trace challenge reaches these spans; the helper
 alone does not implement an HTTP server or propagation middleware.
@@ -402,6 +418,9 @@ trace/decision/deployment identifiers may still be sensitive.
 ## Official integration references
 
 - [Microsoft OpenTelemetry Distro](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/microsoft-opentelemetry?tabs=python)
+- [Purview Compliance API overview](https://learn.microsoft.com/en-us/purview/developer/microsoft-purview-sdk-documentation-overview)
+- [Configure Purview policies and ingestion](https://learn.microsoft.com/en-us/purview/developer/configurepurview)
+- [Graph policy evaluation and activities tutorial](https://learn.microsoft.com/en-us/purview/developer/use-the-api)
 - [Agent 365 authentication routes and token resolvers](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/observability-authentication-setup)
 - [Ingestion response acceptance requirements](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/direct-open-telemetry-integration#validate-ingestion)
 - [Downstream ingestion verification](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/direct-open-telemetry-troubleshooting#verify-ingestion)

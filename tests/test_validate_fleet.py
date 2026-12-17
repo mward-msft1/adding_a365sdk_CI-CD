@@ -16,12 +16,14 @@ class FleetValidationTests(unittest.TestCase):
         self.manifest = json.loads((fleet.ROOT / "fleet-release.json").read_text())
         self.requirements = (fleet.ROOT / "requirements.txt").read_text()
         self.source = (fleet.ROOT / "demo.py").read_text()
+        self.compliance_source = (fleet.ROOT / "compliance.py").read_text()
 
-    def validate(self, manifest=None, requirements=None, source=None):
+    def validate(self, manifest=None, requirements=None, source=None, compliance_source=None):
         fleet.validate_manifest(
             self.manifest if manifest is None else manifest,
             self.requirements if requirements is None else requirements,
             self.source if source is None else source,
+            self.compliance_source if compliance_source is None else compliance_source,
         )
 
     def test_committed_manifest_matches_sdk_and_tool(self):
@@ -42,7 +44,7 @@ class FleetValidationTests(unittest.TestCase):
             ("configuration", {"UNREVIEWED_SETTING": "true"}),
             ("secret_access", {"authentication": "client-secret"}),
             ("policy_binding", {"allowed_tools": ["write_tool"]}),
-            ("tool_contract", {"method": "POST"}),
+            ("tool_contract", {"method": "DELETE"}),
             ("tenant_eligibility", {"default": "allow", "allowed_tenants": ["*"]}),
             ("rollout", {"rings": ["broad"], "approval_required": False}),
             ("monitoring", {"signals": [], "halt_on_regression": False}),
@@ -62,12 +64,12 @@ class FleetValidationTests(unittest.TestCase):
             self.validate(requirements=self.requirements.replace(
                 f"azure-identity=={identity_version}", "azure-identity==0.0.0",
             ))
-        for old, new in (
-            (self.manifest["tool_contract"]["api_version"], "2099-01-01"),
-            ("purview_list_collections", "write_tool"),
-        ):
+        with self.assertRaises(ValueError):
+            self.validate(source=self.source.replace("purview_compliance_check", "write_tool"))
+        for old, new in (("v1.0", "beta"), ("processContent", "unreviewedAction"),
+                         ("https://graph.microsoft.com/.default", "https://example.com/.default")):
             with self.subTest(old=old), self.assertRaises(ValueError):
-                self.validate(source=self.source.replace(old, new))
+                self.validate(compliance_source=self.compliance_source.replace(old, new))
 
     def test_reverting_both_manifest_and_requirements_to_legacy_sdk_is_rejected(self):
         manifest = copy.deepcopy(self.manifest)
@@ -114,7 +116,7 @@ class FleetValidationTests(unittest.TestCase):
                 fleet.scan_file(name, b"")
 
     def test_non_secret_placeholders_and_configuration_are_allowed(self):
-        fleet.scan_file(".env.example", b"PURVIEW_ENDPOINT=<account-root>\n")
+        fleet.scan_file(".env.example", b"PURVIEW_USER_ID=<user-object-id>\n")
         fleet.scan_file("config.json", b'{"client_secret": "<retrieve-from-vault>"}')
         fleet.scan_file("settings.txt", b"CLIENT_SECRET=${VAULT_REFERENCE}\n")
 

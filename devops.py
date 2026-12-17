@@ -83,7 +83,8 @@ def load_bundle(directory):
     for name, content in files.items():
         scan_file(name, content)
     validate_manifest(json.loads(files["fleet-release.json"]),
-                      files["requirements.txt"].decode(), files["demo.py"].decode())
+                      files["requirements.txt"].decode(), files["demo.py"].decode(),
+                      files["compliance.py"].decode())
     return metadata
 
 
@@ -197,9 +198,12 @@ def validate_ingestion(receipt, span_id):
 
 
 def validate_live(result, release):
-    exact_fields(result, "application_api_ok purview_api_ok trace_id span_id visible_trace_id visible_span_id "
+    exact_fields(result, "application_api_ok purview_api_ok purview_policy_enforced "
+                 "purview_activity_accepted trace_id span_id visible_trace_id visible_span_id "
                  "artifact_sha256 environment ingestion_span_id ingestion_response")
     require(result["application_api_ok"] is True and result["purview_api_ok"] is True
+            and result["purview_policy_enforced"] is True
+            and result["purview_activity_accepted"] is True
             and result["artifact_sha256"] == release["artifact_sha256"]
             and result["environment"] == release["environment"])
     require(hex_id(result["trace_id"], 32) and hex_id(result["span_id"], 16)
@@ -211,7 +215,8 @@ def validate_live(result, release):
     return {"trace_id": result["trace_id"], "span_id": result["span_id"],
             "ingestion_span_id": result["ingestion_span_id"],
             "accepted_spans": accepted, "application_api_ok": True,
-            "purview_api_ok": True, "telemetry_visible": True}
+            "purview_api_ok": True, "purview_policy_enforced": True,
+            "purview_activity_accepted": True, "telemetry_visible": True}
 
 
 def validate_health(result, release, policy):

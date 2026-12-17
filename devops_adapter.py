@@ -21,7 +21,7 @@ def deploy(release):
 
 
 def validate(release, deployment_id):
-    """Exercise the deployed API and verify correlated Agent 365 ingestion/visibility."""
+    """Verify deployed API, Compliance Graph allow/block/activity, and Agent 365 telemetry."""
     raise NotImplementedError("Implement live API and telemetry validation.")
 
 
