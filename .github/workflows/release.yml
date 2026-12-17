@@ -1,0 +1,158 @@
+name: Platform-neutral release lifecycle
+
+on:
+  workflow_dispatch:
+    inputs:
+      operation:
+        description: Promote a release or restore a previously approved production artifact
+        type: choice
+        options:
+          - release
+          - rollback
+        default: release
+      source_run_id:
+        description: Successful default-branch CI run ID supplying the target artifact
+        type: string
+        required: true
+
+permissions:
+  contents: read
+  actions: read
+
+concurrency:
+  group: agent365-platform-neutral-release
+  cancel-in-progress: false
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Require a dispatch from the default branch
+        env:
+          RELEASE_REF: ${{ github.ref }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: test "$RELEASE_REF" = "refs/heads/$DEFAULT_BRANCH"
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - name: Verify CI provenance, archive digest, and exact source bundle
+        env:
+          GH_TOKEN: ${{ github.token }}
+          SOURCE_RUN_ID: ${{ inputs.source_run_id }}
+          RELEASE_OPERATION: ${{ inputs.operation }}
+          DEFAULT_BRANCH: ${{ github.event.repository.default_branch }}
+        run: >-
+          python devops.py prepare --repository "$GITHUB_REPOSITORY"
+          --run-id "$SOURCE_RUN_ID" --default-branch "$DEFAULT_BRANCH"
+          --workflow-sha "$GITHUB_SHA" --operation "$RELEASE_OPERATION"
+          --output release
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: verified-release
+          path: |
+            release/agent365-purview.zip
+            release/release.json
+          if-no-files-found: error
+          retention-days: 7
+
+  staging:
+    needs: prepare
+    if: inputs.operation == 'release'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: staging
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-release
+          path: release
+      - name: Install reviewed adapter dependencies
+        run: python -m pip install -r requirements.txt && python -m pip check
+      - name: Deploy staging, verify live API and Agent 365, and gate on health
+        env:
+          DEPLOYMENT_TARGET: ${{ vars.DEPLOYMENT_TARGET }}
+          APPLICATION_ENDPOINT: ${{ vars.APPLICATION_ENDPOINT }}
+          PURVIEW_ENDPOINT: ${{ vars.PURVIEW_ENDPOINT }}
+          AGENT365_TENANT_ID: ${{ vars.AGENT365_TENANT_ID }}
+          AGENT365_AGENT_ID: ${{ vars.AGENT365_AGENT_ID }}
+          RELEASE_MAX_ERROR_RATE: ${{ vars.RELEASE_MAX_ERROR_RATE }}
+          RELEASE_MAX_P95_LATENCY_MS: ${{ vars.RELEASE_MAX_P95_LATENCY_MS }}
+          RELEASE_MIN_REQUESTS: ${{ vars.RELEASE_MIN_REQUESTS }}
+          RELEASE_MIN_OBSERVATION_SECONDS: ${{ vars.RELEASE_MIN_OBSERVATION_SECONDS }}
+        run: >-
+          python devops.py stage --bundle release --environment staging
+          --operation release --evidence evidence/staging.json
+      - name: Retain sanitized staging evidence, including failed phases
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: staging-evidence
+          path: evidence/staging.json
+          if-no-files-found: warn
+          retention-days: 30
+
+  production:
+    needs: [prepare, staging]
+    if: >-
+      always() && needs.prepare.result == 'success' &&
+      (inputs.operation == 'rollback' || needs.staging.result == 'success')
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment: production
+    permissions:
+      contents: read
+      actions: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+        with:
+          ref: ${{ github.sha }}
+          persist-credentials: false
+      - uses: actions/setup-python@a26af69be951a213d495a4c3e4e4022e16d87065 # v5
+        with:
+          python-version: "3.12"
+      - uses: actions/download-artifact@d3f86a106a0bac45b974a628896c90dbdf5c8093 # v4
+        with:
+          name: verified-release
+          path: release
+      - name: Install reviewed adapter dependencies
+        run: python -m pip install -r requirements.txt && python -m pip check
+      - name: Promote or roll back, then revalidate live API, Agent 365, and health
+        env:
+          RELEASE_OPERATION: ${{ inputs.operation }}
+          DEPLOYMENT_TARGET: ${{ vars.DEPLOYMENT_TARGET }}
+          APPLICATION_ENDPOINT: ${{ vars.APPLICATION_ENDPOINT }}
+          PURVIEW_ENDPOINT: ${{ vars.PURVIEW_ENDPOINT }}
+          AGENT365_TENANT_ID: ${{ vars.AGENT365_TENANT_ID }}
+          AGENT365_AGENT_ID: ${{ vars.AGENT365_AGENT_ID }}
+          RELEASE_MAX_ERROR_RATE: ${{ vars.RELEASE_MAX_ERROR_RATE }}
+          RELEASE_MAX_P95_LATENCY_MS: ${{ vars.RELEASE_MAX_P95_LATENCY_MS }}
+          RELEASE_MIN_REQUESTS: ${{ vars.RELEASE_MIN_REQUESTS }}
+          RELEASE_MIN_OBSERVATION_SECONDS: ${{ vars.RELEASE_MIN_OBSERVATION_SECONDS }}
+        run: >-
+          python devops.py stage --bundle release --environment production
+          --operation "$RELEASE_OPERATION" --evidence evidence/production.json
+      - name: Retain sanitized production evidence, including failed phases
+        if: always()
+        uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: production-evidence
+          path: evidence/production.json
+          if-no-files-found: warn
+          retention-days: 30

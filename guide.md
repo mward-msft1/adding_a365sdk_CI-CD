@@ -20,6 +20,12 @@ To personalize the offline demo, replace `<service-name>`, `<service-namespace>`
 `demo.py`. Keep the quotes and variable names; use only non-secret labels.
 The tests follow your edited values, and unfilled placeholders also run offline.
 
+For the full customer/developer lifecycle, follow
+[DEVOPS.md](DEVOPS.md). It adds an opt-in workflow for verified CI artifacts,
+protected staging/production, real API/Agent 365 acceptance evidence, measured
+health gates and explicitly approved rollback. You must implement the
+platform-specific adapter; the shipped placeholders fail instead of deploying.
+
 ## 1. Understand the repository
 
 The important files are:
@@ -33,6 +39,9 @@ The important files are:
 | `validate_fleet.py` | Standard-library tracked-file, metadata, compatibility, and exact ZIP validation. |
 | `tests/test_validate_fleet.py` | Tests safe and rejected configurations, credentials, and distributions. |
 | `.github/workflows/ci-cd.yml` | Defines the CI workflow and optional protected live-validation job. |
+| `.github/workflows/release.yml` | Opt-in staging/production/rollback orchestration; requires customer adapters. |
+| `devops.py`, `devops_adapter.py` | Implemented release/evidence gates and fail-closed platform integration points. |
+| `tests/test_devops.py`, `DEVOPS.md` | Lifecycle contract tests and the complete customer implementation guide. |
 | `README.md` | Contains the detailed technical background and security notes. |
 
 The workflow has two jobs:
@@ -275,7 +284,8 @@ For every push and pull request, the `ci` job:
 7. Validates tracked files and the fleet manifest (this gate runs before tests).
 8. Packages only `demo.py`, `capture.py`, `requirements.txt`, and `fleet-release.json` into `dist/agent365-purview.zip`.
 9. Validates the exact ZIP for security and source/manifest consistency before upload.
-10. Uploads the ZIP as the immutable `agent365-purview` artifact for seven days.
+10. Adds `release.json` binding that ZIP's SHA-256 to the source commit and CI run.
+11. Uploads the ZIP and metadata as the immutable `agent365-purview` artifact for seven days.
 
 This means normal pull requests can verify the code without access to Azure or any secret.
 
@@ -564,7 +574,9 @@ tenant checks are in place. Deploy a small eligible canary cohort first, wait
 for health evaluation, then require approval before pilot and broad cohorts.
 Limit concurrent changes per tenant/ring and stop promotion on any failed gate.
 The current `purview-demo` environment remains an optional connectivity check,
-not a canary fleet deployment.
+not a canary fleet deployment. The separate [release workflow](DEVOPS.md) provides
+staging/production ordering and approval boundaries once your adapters are
+implemented; expand to fleet rings through reviewed platform-specific changes.
 
 ### Step 6: Monitor and halt on regression
 
@@ -576,8 +588,10 @@ and response contents out of telemetry.
 
 Check your real monitoring system after each ring. Fail closed on missing
 signals or threshold breaches, pause further promotions, and notify the owner.
-This demo exports console spans only; it neither queries production monitoring
-nor implements automatic health gates.
+The offline demo exports console spans only. The separate release runner enforces
+measured health thresholds, but your `monitor` adapter must query real monitoring
+data. Continuous dashboards, alerting and on-call response remain your platform's
+responsibility.
 
 ### Step 7: Rehearse rollback to the last approved artifact
 

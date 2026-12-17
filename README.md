@@ -5,6 +5,13 @@ the **Microsoft OpenTelemetry Distro** (including its Agent 365 scopes), test it
 package the tested source, then optionally validate that artifact against a real
 **Microsoft Purview Data Map** account using secretless authentication.
 
+For the full development-to-operations cycle, use the
+[platform-neutral release template](DEVOPS.md): verified build artifacts,
+protected staging/production promotion, live application/Purview/Agent 365 gates,
+measured monitoring, and an explicitly approved rollback path.
+Implement the customer adapters before enabling live releases; unfilled adapters
+fail closed. The offline demo itself remains console-only.
+
 ## Copy-and-paste template setup
 
 Copy this repository into your own repository, preserving the complete directory
@@ -148,7 +155,7 @@ These are separate concerns:
 | --- | --- | --- |
 | Microsoft OpenTelemetry Distro | Agent 365 invocation/tool spans, correlation and console export | Register/deploy an agent, call a model, or upload telemetry to the Agent 365 service |
 | Purview Data Map API | Authenticated, read-only collection discovery | Scan source code, enforce DLP, apply sensitivity labels, or prove regulatory compliance |
-| GitHub Actions | CI, source packaging, protected artifact promotion and live validation | Provision Azure resources or deploy an application host |
+| GitHub Actions | CI, source packaging, protected promotion and live validation; optional full lifecycle orchestration | Provision or deploy a host without your platform adapter and environment setup |
 
 “Purview APIs” is a family of APIs, not a single endpoint. This sample deliberately
 uses **Azure Purview Data Map account collections**, not Microsoft Graph compliance,
@@ -413,7 +420,14 @@ Actions are pinned to commit SHAs, and checkout does not persist credentials.
 
 There is no deployable service in this starter repository. The protected job is
 an **artifact promotion / environment-validation demonstration**, not a claim
-that an agent has been hosted. In an existing application pipeline:
+that an agent has been hosted. For an executable platform-neutral lifecycle,
+`.github/workflows/release.yml` consumes a successful default-branch CI artifact
+and uses `devops.py` plus your `devops_adapter.py` implementation. It gates staging,
+production, live API/Agent 365 evidence, measured health and manual rollback.
+See [DEVOPS.md](DEVOPS.md) for all placeholders, adapter contracts, hosted SDK
+initialization, trust configuration, commands and verification limits.
+
+In an existing application pipeline:
 
 1. Instrument your real agent and tools using the same SDK scopes.
 2. Build and test the application's immutable deployable artifact/container.
@@ -435,6 +449,8 @@ CI/CD is the delivery mechanism for packaging and deploying **approved SDK
 versions, non-secret configuration, policy bindings, and tool contracts** across
 custom-agent fleets. This repository packages those inputs together in
 `agent365-purview.zip`; it does not deploy or enforce policy on running agents.
+The separate release workflow performs platform operations only after you
+implement the explicit customer adapters and configure protected environments.
 
 `fleet-release.json` is a secret-free, **non-production example**, not a tenant
 authorization or a production approval. It binds the pinned dependencies to the
@@ -487,10 +503,11 @@ For a real fleet, follow the [beginner fleet lifecycle steps](guide.md#19-adapt-
 6. Retain digest, commit, validation, eligibility, approval, ring, monitoring and
    rollback decisions in access-controlled audit records.
 
-Only local metadata/security checks and protected Purview connectivity validation
-are implemented here. Real eligibility queries, fleet deployments, health
-threshold enforcement, rollback execution, and durable audit storage must be
-connected to your organization's systems before any production use.
+Local metadata/security checks, protected Purview connectivity validation and
+the platform-neutral release/evidence/health gates are implemented here.
+Real eligibility queries, deployments, monitoring queries, rollback operations,
+and long-term audit storage must be connected to your organization's systems
+through reviewed adapters before any production use.
 
 ## 5. Present a short demonstration
 

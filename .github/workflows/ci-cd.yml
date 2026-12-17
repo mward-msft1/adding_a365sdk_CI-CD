@@ -40,10 +40,16 @@ jobs:
           zip -j dist/agent365-purview.zip demo.py capture.py requirements.txt fleet-release.json
       - name: Security and configuration gate on exact distribution
         run: python validate_fleet.py --artifact dist/agent365-purview.zip
+      - name: Bind release metadata to tested artifact and source revision
+        run: >-
+          python devops.py package --artifact dist/agent365-purview.zip
+          --commit "$GITHUB_SHA" --run-id "$GITHUB_RUN_ID"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: agent365-purview
-          path: dist/agent365-purview.zip
+          path: |
+            dist/agent365-purview.zip
+            dist/release.json
           if-no-files-found: error
           retention-days: 7
 
