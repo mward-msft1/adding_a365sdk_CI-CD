@@ -27,13 +27,16 @@ includes PowerShell commands for local setup.
 | `<azure-client-id>` | Entra application/client ID of the pipeline service principal | Optional live Purview job |
 | `<azure-tenant-id>` | Entra directory/tenant ID containing that application | Optional live Purview job or local Azure CLI sign-in |
 | `<purview-account-name>` | Public Azure Purview Data Map account name, without URL/domain | Optional live Purview endpoint |
-| `<service-name>` | Your application's telemetry service name | Optional application-code adaptation |
-| `<service-namespace>` | Your application's telemetry service namespace | Optional application-code adaptation |
+| `<service-name>` | Your application's telemetry service name | `SERVICE_NAME` in `demo.py` |
+| `<service-namespace>` | Your application's telemetry service namespace | `SERVICE_NAMESPACE` in `demo.py` |
+| `<agent-id>` | A non-secret identifier for your demo agent | `AGENT_ID` in `demo.py` |
+| `<agent-name>` | A non-secret display name for your demo agent | `AGENT_NAME` in `demo.py` |
 
-**Offline CI needs no Azure values.** Keep the sample's service/agent labels and
-fleet manifest unchanged to run the demo and its tests. The service placeholders
-in the integration snippet below are for adapting the pattern to your own
-application, not required repository settings.
+**Offline CI needs no Azure values.** Replace the four telemetry labels at the
+top of `demo.py` to personalize the demo; the tests read those same values.
+Unfilled placeholders are also valid offline labels, so the template remains
+runnable before customization. Keep the example fleet manifest unchanged;
+it is not where you configure real tenant authorization.
 
 ### 1. Clone your copy and run offline
 
@@ -49,6 +52,21 @@ python -m pip check
 python -m unittest discover -s tests -v
 python demo.py
 ```
+
+To personalize the output, edit only the quoted values in this block near the
+top of `demo.py`, keeping the Python variable names and quotes:
+
+```python
+SERVICE_NAME = "<service-name>"
+SERVICE_NAMESPACE = "<service-namespace>"
+AGENT_ID = "<agent-id>"
+AGENT_NAME = "<agent-name>"
+```
+
+For example, replace `<service-name>` with `contoso-readiness` and `<agent-name>`
+with `Readiness Assistant`. Use non-sensitive labels; these values appear in
+console spans. Run the tests and `python demo.py` again after editing. No Azure
+login, real Entra agent identity, token, or endpoint is needed for offline mode.
 
 ### 2. Optional: fill in the live job's environment variables
 
@@ -171,7 +189,7 @@ OFFLINE (synthetic response; no Azure call): Purview connectivity check passed; 
 ```
 
 Two JSON spans are printed before the status line: `execute_tool purview_list_collections` and
-`invoke_agent purview-connectivity-demo`. They share a trace ID; the tool's
+`invoke_agent <agent-name>` before customization. They share a trace ID; the tool's
 `parent_id` matches the invocation's span ID. IDs and timestamps vary. Each span identifies
 `telemetry.sdk.name=microsoft-opentelemetry` and the installed distro version.
 
@@ -181,8 +199,8 @@ The pinned packages are in `requirements.txt`; the complete implementation is in
 `demo.py`. `configure_telemetry()` initializes one tracing provider through the
 distro; it does not initialize the retired observability SDK alongside it.
 For your own application, copy this initialization template and replace
-`<service-name>` and `<service-namespace>`. The runnable demo keeps
-`purview-ci-demo` and `agent365-cicd` as its testable example labels:
+`<service-name>` and `<service-namespace>`. In the runnable demo, those values
+come from the editable `SERVICE_NAME` and `SERVICE_NAMESPACE` block:
 
 ```python
 import os
@@ -234,7 +252,8 @@ disable OTLP in this distro.
 the API call with `ExecuteToolScope.start(...)`. This is the pattern to move into
 your actual agent's invocation and tool handlers. The CLI shuts down the configured
 tracer provider in `finally`, flushing queued spans even when the check fails.
-The sample's `ci-demo` agent ID is synthetic metadata, not an Entra agent identity.
+The editable `<agent-id>` value is demo metadata, not a registered Entra agent
+identity. Changing it does not register or authorize an agent.
 
 ### Migration and verifiable validation
 

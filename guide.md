@@ -15,6 +15,10 @@ for a replacement-value table, GitHub variable commands, an Entra OIDC JSON
 template, and the manual workflow command. Replace every complete
 `<placeholder>`, including angle brackets, before running template commands.
 Offline CI works unchanged; Azure values are needed only for the optional live job.
+To personalize the offline demo, replace `<service-name>`, `<service-namespace>`,
+`<agent-id>`, and `<agent-name>` in the four-variable block at the top of
+`demo.py`. Keep the quotes and variable names; use only non-secret labels.
+The tests follow your edited values, and unfilled placeholders also run offline.
 
 ## 1. Understand the repository
 
@@ -138,7 +142,7 @@ OFFLINE (synthetic response; no Azure call): Purview connectivity check passed; 
 
 The program also prints two JSON tracing spans:
 
-- `invoke_agent purview-connectivity-demo`
+- `invoke_agent <agent-name>` (or the display name you entered in `AGENT_NAME`)
 - `execute_tool purview_list_collections`
 
 The tool span is nested under the agent invocation span and shares its trace ID.
@@ -160,7 +164,9 @@ os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
 os.environ["APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED"] = "true"
 ```
 
-It configures one provider with `use_microsoft_opentelemetry()`:
+It configures one provider with `use_microsoft_opentelemetry()`, using the
+`SERVICE_NAME` and `SERVICE_NAMESPACE` placeholders you edited in `demo.py`.
+For a separate application, the equivalent initialization values are:
 
 ```python
 from microsoft.opentelemetry import use_microsoft_opentelemetry
@@ -177,8 +183,8 @@ use_microsoft_opentelemetry(
     disable_logging=True,
     disable_metrics=True,
     resource=Resource.create({
-        "service.name": "purview-ci-demo",
-        "service.namespace": "agent365-cicd",
+        "service.name": "<service-name>",
+        "service.namespace": "<service-namespace>",
     }),
 )
 ```

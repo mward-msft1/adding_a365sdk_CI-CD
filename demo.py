@@ -23,6 +23,12 @@ from microsoft.opentelemetry.a365.core import (
 from opentelemetry import trace
 from opentelemetry.sdk.resources import Resource
 
+# Replace these non-secret telemetry labels with your own values, not credentials.
+SERVICE_NAME = "<service-name>"
+SERVICE_NAMESPACE = "<service-namespace>"
+AGENT_ID = "<agent-id>"
+AGENT_NAME = "<agent-name>"
+
 PURVIEW_SCOPE = "https://purview.azure.net/.default"
 API_VERSION = "2019-11-01-preview"
 OTLP_ENDPOINT_VARIABLES = (
@@ -53,8 +59,8 @@ def configure_telemetry():
         disable_logging=True,
         disable_metrics=True,
         resource=Resource.create({
-            "service.name": "purview-ci-demo",
-            "service.namespace": "agent365-cicd",
+            "service.name": SERVICE_NAME,
+            "service.namespace": SERVICE_NAMESPACE,
         }),
     )
 
@@ -71,7 +77,7 @@ def validate_endpoint(endpoint):
         endpoint,
     ):
         raise ValueError(
-            "PURVIEW_ENDPOINT must be https://<account>.purview.azure.com"
+            "PURVIEW_ENDPOINT must be https://<purview-account-name>.purview.azure.com"
         )
     return endpoint.rstrip("/")
 
@@ -102,7 +108,7 @@ def collection_count(endpoint, credential):
 
 
 def run_check(live=False, endpoint=""):
-    agent = AgentDetails(agent_id="ci-demo", agent_name="purview-connectivity-demo")
+    agent = AgentDetails(agent_id=AGENT_ID, agent_name=AGENT_NAME)
     request = Request()
     with InvokeAgentScope.start(request, InvokeAgentScopeDetails(), agent):
         with ExecuteToolScope.start(

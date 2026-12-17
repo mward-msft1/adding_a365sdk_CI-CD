@@ -35,8 +35,8 @@ class DemoTests(unittest.TestCase):
         configure.assert_called_once()
         options = configure.call_args.kwargs
         resource = options.pop("resource")
-        self.assertEqual(resource.attributes["service.name"], "purview-ci-demo")
-        self.assertEqual(resource.attributes["service.namespace"], "agent365-cicd")
+        self.assertEqual(resource.attributes["service.name"], demo.SERVICE_NAME)
+        self.assertEqual(resource.attributes["service.namespace"], demo.SERVICE_NAMESPACE)
         self.assertEqual(options, {
             "enable_a365": True,
             "a365_enable_observability_exporter": False,
@@ -255,7 +255,7 @@ with (
         self.assertEqual(len(spans), 2)
         tool, agent = spans
         self.assertEqual(tool["name"], "execute_tool purview_list_collections")
-        self.assertEqual(agent["name"], "invoke_agent purview-connectivity-demo")
+        self.assertEqual(agent["name"], f"invoke_agent {demo.AGENT_NAME}")
         self.assertEqual(tool["context"]["trace_id"], agent["context"]["trace_id"])
         self.assertEqual(tool["parent_id"], agent["context"]["span_id"])
         self.assertIsNone(agent["parent_id"])
@@ -265,7 +265,11 @@ with (
             self.assertEqual(span["attributes"]["telemetry.sdk.version"],
                              version("microsoft-opentelemetry"))
             self.assertEqual(span["resource"]["attributes"]["service.name"],
-                             "purview-ci-demo")
+                             demo.SERVICE_NAME)
+            self.assertEqual(span["resource"]["attributes"]["service.namespace"],
+                             demo.SERVICE_NAMESPACE)
+            self.assertEqual(span["attributes"]["gen_ai.agent.id"], demo.AGENT_ID)
+            self.assertEqual(span["attributes"]["gen_ai.agent.name"], demo.AGENT_NAME)
             self.assertFalse(span["events"])
             self.assertNotIn("gen_ai.input.messages", span["attributes"])
             self.assertNotIn("gen_ai.output.messages", span["attributes"])
