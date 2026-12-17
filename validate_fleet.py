@@ -55,9 +55,16 @@ def validate_manifest(manifest, requirements, source):
     require(not capture_policy.enabled)
     pins = dict(line.split("==") for line in requirements.splitlines() if line.strip())
     require(manifest["sdk_versions"] == pins)
+    require("microsoft-opentelemetry" in pins)
+    require(not any(name.startswith("microsoft-agents-a365-observability") for name in pins))
     require(manifest["configuration"] == {
         "ENABLE_A365_OBSERVABILITY_EXPORTER": "false",
-        "ENABLE_OTLP_EXPORTER": "false",
+        "APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL": "true",
+        "APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED": "true",
+        "OTEL_EXPORTER_OTLP_ENDPOINT": "",
+        "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT": "",
+        "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT": "",
+        "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT": "",
     })
     require(manifest["secret_access"] == {
         "provider": "azure-key-vault",

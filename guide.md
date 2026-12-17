@@ -1,8 +1,8 @@
-# Beginner Guide: Add the Agent 365 SDK and Purview Check to CI/CD
+# Beginner Guide: Add Microsoft OpenTelemetry Distro and Purview Check to CI/CD
 
 This guide explains how this repository works and how to run it from start to finish. The project demonstrates how to:
 
-- Instrument a Python operation with the Microsoft Agent 365 observability SDK.
+- Instrument a Python operation with Microsoft OpenTelemetry Distro's Agent 365 scopes.
 - Run unit tests without Azure credentials.
 - Package the tested Python source as a GitHub Actions artifact.
 - Optionally connect to an Azure Purview Data Map account using GitHub Actions OIDC authentication.
@@ -86,7 +86,8 @@ python -m pip check
 The project currently uses:
 
 - `azure-identity` for Azure CLI authentication.
-- `microsoft-agents-a365-observability-core` for Agent 365 tracing and nested operation spans.
+- `microsoft-opentelemetry==1.6.1` for Agent 365 tracing and nested operation spans.
+  This replaces the retired `microsoft-agents-a365-observability-core` package.
 
 ## 6. Run the tests
 
@@ -96,7 +97,8 @@ Run the complete test suite:
 python -m unittest discover -s tests -v
 ```
 
-The tests use mocks, so they do not need an Azure account. They verify that:
+The tests combine mocked Purview calls with real distro subprocesses, so they
+do not need an Azure account. They verify that:
 
 - The Purview URL is validated before a token is requested.
 - The request uses the expected collections endpoint and API version.
@@ -104,6 +106,11 @@ The tests use mocks, so they do not need an Azure account. They verify that:
 - Authentication, HTTP, network, timeout, and malformed-response errors are sanitized.
 - Offline mode never authenticates or calls Purview.
 - The SDK emits an invocation span and a nested tool span.
+- The spans identify the installed Microsoft distro version and service.
+- Offline distro initialization and shutdown attempt no DNS/socket connections
+  or Azure credential acquisition, including when ambient settings try to enable
+  Agent 365 export or SDK self-telemetry.
+- Nonempty OTLP endpoint settings fail before exporter initialization.
 
 All tests should pass before you make changes or enable the live job.
 
@@ -126,35 +133,59 @@ The program also prints two JSON tracing spans:
 - `invoke_agent purview-connectivity-demo`
 - `execute_tool purview_list_collections`
 
-The tool span is nested under the agent invocation span and shares its trace ID. The warning about falling back to a console exporter is expected because this example intentionally disables remote exporters.
+The tool span is nested under the agent invocation span and shares its trace ID.
+The distro prints both spans before the status message using its console exporter.
 
-## 8. Understand how the Agent 365 SDK is used
+## 8. Understand how Microsoft OpenTelemetry Distro is used
 
-`demo.py` enables observability when the program starts:
+`demo.py` calls `configure_telemetry()` when the program starts. It first rejects
+nonempty `OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, and `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`
+settings. Then it disables remote Agent 365 export, SDK self-telemetry and remote
+configuration:
 
 ```python
-os.environ["ENABLE_OBSERVABILITY"] = "true"
-os.environ["ENABLE_A365_OBSERVABILITY"] = "true"
 os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
-os.environ["ENABLE_OTLP_EXPORTER"] = "false"
+os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
+os.environ["APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED"] = "true"
 ```
 
-It then configures the tracer:
+It configures one provider with `use_microsoft_opentelemetry()`:
 
 ```python
-config.configure(
-    service_name="purview-ci-demo",
-    service_namespace="agent365-cicd",
-    suppress_invoke_agent_input=True,
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from opentelemetry.sdk.resources import Resource
+
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_enable_observability_exporter=False,
+    a365_suppress_invoke_agent_input=True,
+    enable_azure_monitor=False,
+    enable_spectra=False,
+    enable_console=True,
+    enable_sensitive_data=False,
+    disable_logging=True,
+    disable_metrics=True,
+    resource=Resource.create({
+        "service.name": "purview-ci-demo",
+        "service.namespace": "agent365-cicd",
+    }),
 )
 ```
 
-The operation is wrapped in two scopes:
+The operation is wrapped in two scopes imported from
+`microsoft.opentelemetry.a365.core`:
 
 1. `InvokeAgentScope` represents the agent operation.
 2. `ExecuteToolScope` represents the Purview tool call.
 
 To adapt this pattern to a real application, place the invocation scope around your agent request and the tool scope around each tool handler. Keep sensitive prompts, tokens, tool arguments, and response bodies out of logs and telemetry.
+
+Do not initialize the old observability SDK alongside the distro. Microsoft
+recommends the distro for supported Python apps; direct OTLP is an exception
+path, not a second provider to add. The old `ENABLE_OTLP_EXPORTER` variable does
+not control the new distro. See the [migration, validation limits and official
+references](README.md#migration-and-verifiable-validation).
 
 ## 9. Optional: configure a real Purview account
 

@@ -1,7 +1,7 @@
-# Add Agent 365 SDK and Microsoft Purview APIs to CI/CD
+# Add Microsoft OpenTelemetry Distro and Microsoft Purview APIs to CI/CD
 
 A runnable Python/GitHub Actions demonstration: instrument an agent operation with
-the **Microsoft Agent 365 observability SDK**, test it without cloud credentials,
+the **Microsoft OpenTelemetry Distro** (including its Agent 365 scopes), test it without cloud credentials,
 package the tested source, then optionally validate that artifact against a real
 **Microsoft Purview Data Map** account using secretless authentication.
 
@@ -9,7 +9,7 @@ package the tested source, then optionally validate that artifact against a real
 
 ```text
 Pull request / push
-  -> install SDK -> fleet/security gates -> offline tests -> real SDK console spans
+  -> install distro -> fleet/security gates -> offline tests -> real distro console spans
   -> source + fleet manifest ZIP -> distribution gate -> immutable Actions artifact
 
 Manual run on the default branch, with run_live=true
@@ -24,7 +24,7 @@ These are separate concerns:
 
 | Component | What this example demonstrates | What it does NOT do |
 | --- | --- | --- |
-| Agent 365 SDK | Agent invocation/tool spans, correlation and console export | Register/deploy an agent, call a model, or upload telemetry to the Agent 365 service |
+| Microsoft OpenTelemetry Distro | Agent 365 invocation/tool spans, correlation and console export | Register/deploy an agent, call a model, or upload telemetry to the Agent 365 service |
 | Purview Data Map API | Authenticated, read-only collection discovery | Scan source code, enforce DLP, apply sensitivity labels, or prove regulatory compliance |
 | GitHub Actions | CI, source packaging, protected artifact promotion and live validation | Provision Azure resources or deploy an application host |
 
@@ -58,7 +58,7 @@ python demo.py
 
 On Windows PowerShell, activate with `.venv\Scripts\Activate.ps1` instead.
 The default mode never authenticates or calls Purview. It uses a synthetic
-one-collection result while executing the **real installed Agent 365 SDK**.
+one-collection result while executing the **real installed Microsoft OpenTelemetry Distro**.
 
 Expected output includes:
 
@@ -66,34 +66,84 @@ Expected output includes:
 OFFLINE (synthetic response; no Azure call): Purview connectivity check passed; first-page collections=1.
 ```
 
-Two JSON spans follow: `execute_tool purview_list_collections` and
+Two JSON spans are printed before the status line: `execute_tool purview_list_collections` and
 `invoke_agent purview-connectivity-demo`. They share a trace ID; the tool's
-`parent_id` matches the invocation's span ID. IDs and timestamps vary. The SDK's
-“Falling back to console exporter” warning is expected, not an authentication error.
+`parent_id` matches the invocation's span ID. IDs and timestamps vary. Each span identifies
+`telemetry.sdk.name=microsoft-opentelemetry` and the installed distro version.
 
-### How the code integrates the SDK
+### How the code integrates the distro
 
 The pinned packages are in `requirements.txt`; the complete implementation is in
-`demo.py`. At process startup, it enables instrumentation, disables remote
-exporters, and initializes tracing:
+`demo.py`. `configure_telemetry()` initializes one tracing provider through the
+distro; it does not initialize the retired observability SDK alongside it:
 
 ```python
-os.environ["ENABLE_OBSERVABILITY"] = "true"
-os.environ["ENABLE_A365_OBSERVABILITY"] = "true"
+from microsoft.opentelemetry import use_microsoft_opentelemetry
+from opentelemetry.sdk.resources import Resource
+
 os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
-os.environ["ENABLE_OTLP_EXPORTER"] = "false"
-config.configure(
-    service_name="purview-ci-demo",
-    service_namespace="agent365-cicd",
-    suppress_invoke_agent_input=True,
+os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
+os.environ["APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED"] = "true"
+use_microsoft_opentelemetry(
+    enable_a365=True,
+    a365_enable_observability_exporter=False,
+    a365_suppress_invoke_agent_input=True,
+    enable_azure_monitor=False,
+    enable_spectra=False,
+    enable_console=True,
+    enable_sensitive_data=False,
+    disable_logging=True,
+    disable_metrics=True,
+    resource=Resource.create({
+        "service.name": "purview-ci-demo",
+        "service.namespace": "agent365-cicd",
+    }),
 )
 ```
+
+The Agent 365 scope imports now come from `microsoft.opentelemetry.a365.core`.
+`enable_a365=True` enables those scopes and baggage enrichment; the separate
+exporter setting remains off. The sample disables metrics/log export to preserve
+its existing metadata-only tracing contract, and disables SDK self-telemetry
+(Statsbeat) and remote configuration (OneSettings) to keep offline runs offline.
+The distro automatically enables OTLP when any of
+`OTEL_EXPORTER_OTLP_ENDPOINT`, `OTEL_EXPORTER_OTLP_TRACES_ENDPOINT`,
+`OTEL_EXPORTER_OTLP_METRICS_ENDPOINT`, or `OTEL_EXPORTER_OTLP_LOGS_ENDPOINT`
+is nonempty. The demo rejects those settings before initialization without
+printing their values. The old `ENABLE_OTLP_EXPORTER=false` switch does **not**
+disable OTLP in this distro.
 
 `run_check()` wraps the operation with `InvokeAgentScope.start(...)`, then wraps
 the API call with `ExecuteToolScope.start(...)`. This is the pattern to move into
 your actual agent's invocation and tool handlers. The CLI shuts down the configured
 tracer provider in `finally`, flushing queued spans even when the check fails.
 The sample's `ci-demo` agent ID is synthetic metadata, not an Entra agent identity.
+
+### Migration and verifiable validation
+
+Microsoft recommends the distro for Python; the older
+`microsoft-agents-a365-observability-core` dependency has been removed. This
+repository pins the published `microsoft-opentelemetry==1.6.1` package, rather
+than assuming the version in the Learn API overview is the latest release.
+The [direct OTel guidance](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/direct-open-telemetry-integration)
+is an exception for integrations that cannot use the distro, not an additional
+pipeline to initialize here.
+
+The commands above are reproducible validation steps. The suite checks actual
+distro span identity/version, exactly two correlated spans, service metadata,
+absence of message content, rejection of all four OTLP endpoint variables, and
+an offline subprocess with DNS/socket and credential acquisition assertions.
+It also retains the existing Purview, capture-privacy and artifact-gate tests.
+GitHub Actions repeats these checks on pushes/PRs; its run logs and validated
+source ZIP are the evidence for that revision.
+
+The protected promotion job installs the same ZIP's dependencies, runs
+`pip check`, and executes the packaged distro offline **before** Azure OIDC
+sign-in. Live Purview access still requires the configured environment and
+approval. Neither offline spans nor a successful Purview call prove Agent 365
+service ingestion. That requires an eligible tenant, registered identity,
+route-appropriate authorization and verification of accepted ingestion results
+and downstream visibility; HTTP 200 alone is insufficient.
 
 ### Opt-in custom-agent capture (offline, local memory only)
 
@@ -219,7 +269,7 @@ Azure configuration**. For the opt-in live job:
 
 The live job depends on successful CI, downloads only **that run's tested
 artifact**, installs its requirements, signs in via OIDC, and runs
-`python app/demo.py --live`. `id-token: write` is scoped to this job; PR CI
+`python app/demo.py --live` after dependency and offline smoke checks. `id-token: write` is scoped to this job; PR CI
 has only read access to repository contents and cannot trigger the live job.
 Actions are pinned to commit SHAs, and checkout does not persist credentials.
 
@@ -335,15 +385,23 @@ connected to your organization's systems before any production use.
   supports the specified collections preview API.
 - **Live job skipped:** it runs only on a manual dispatch from the repository's
   default branch with `run_live=true`.
+- **Telemetry configuration failure:** unset all four `OTEL_EXPORTER_OTLP_*`
+  endpoint variables above. Remote export is intentionally rejected by this demo.
 - **No Agent 365 portal telemetry:** expected. This demo forces console-only
-  export. Enabling service export requires separate Agent 365 onboarding,
-  tenant/agent identity and an authorized exporter token resolver for the OBS
-  resource. Do not simply reuse the Purview credential scope or synthetic ID.
+  export. A production integration needs separate Agent 365 onboarding,
+  tenant/agent identity and an authorized exporter token resolver for the
+  observability resource. Do not simply reuse the Purview credential scope or
+  synthetic ID; follow the distro and authentication guidance below.
 
 ## References
 
-- [Agent 365 Python SDK](https://github.com/microsoft/Agent365-python)
-- [Agent 365 observability core](https://github.com/microsoft/Agent365-python/tree/main/libraries/microsoft-agents-a365-observability-core)
+- [Microsoft OpenTelemetry Distro integration](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/microsoft-opentelemetry?tabs=python)
+- [Direct OTel integration and ingestion validation](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/direct-open-telemetry-integration)
+- [Python distro reference](https://learn.microsoft.com/en-us/python/api/opentelemetry-python/opentelemetry-overview)
+- [Pinned Python distro release](https://pypi.org/project/microsoft-opentelemetry/1.6.1/)
+- [Python distro configuration and self-telemetry opt-out](https://github.com/microsoft/opentelemetry-distro-python/blob/main/README.md)
+- [Azure Monitor remote configuration opt-out implementation](https://github.com/Azure/azure-sdk-for-python/blob/main/sdk/monitor/azure-monitor-opentelemetry-exporter/azure/monitor/opentelemetry/exporter/_configuration/_state.py)
+- [Agent 365 observability authentication](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/observability-authentication-setup)
 - [Purview collections API specification and endpoint](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/preview/2019-11-01-preview/account.json)
 - [Purview Data Map permissions](https://learn.microsoft.com/en-us/purview/data-gov-permissions)
 - [Azure Identity AzureCliCredential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.azureclicredential)

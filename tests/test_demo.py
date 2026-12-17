@@ -6,6 +6,7 @@ import subprocess
 import sys
 import unittest
 from contextlib import redirect_stdout
+from importlib.metadata import version
 from unittest.mock import MagicMock, patch
 from urllib.error import HTTPError, URLError
 
@@ -23,6 +24,78 @@ class DemoTests(unittest.TestCase):
         opener = MagicMock()
         opener.open.return_value.__enter__.return_value = io.BytesIO(payload)
         return patch("demo.build_opener", return_value=opener), opener
+
+    def test_distro_configuration_preserves_console_only_metadata_tracing(self):
+        with patch.dict(os.environ, {}, clear=True), \
+                patch("demo.use_microsoft_opentelemetry") as configure:
+            demo.configure_telemetry()
+            self.assertEqual(os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"], "false")
+            self.assertEqual(os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"], "true")
+            self.assertEqual(os.environ["APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED"], "true")
+        configure.assert_called_once()
+        options = configure.call_args.kwargs
+        resource = options.pop("resource")
+        self.assertEqual(resource.attributes["service.name"], "purview-ci-demo")
+        self.assertEqual(resource.attributes["service.namespace"], "agent365-cicd")
+        self.assertEqual(options, {
+            "enable_a365": True,
+            "a365_enable_observability_exporter": False,
+            "a365_suppress_invoke_agent_input": True,
+            "enable_azure_monitor": False,
+            "enable_spectra": False,
+            "enable_console": True,
+            "enable_sensitive_data": False,
+            "disable_logging": True,
+            "disable_metrics": True,
+        })
+
+    def test_otlp_endpoints_are_rejected_before_initializing_any_exporter(self):
+        for name in demo.OTLP_ENDPOINT_VARIABLES:
+            with self.subTest(name=name), \
+                    patch.dict(os.environ, {name: "https://private-marker.invalid"}, clear=True), \
+                    patch("demo.use_microsoft_opentelemetry") as configure:
+                with self.assertRaisesRegex(ValueError, "console-only") as raised:
+                    demo.configure_telemetry()
+                self.assertNotIn("private-marker", str(raised.exception))
+                configure.assert_not_called()
+            result = subprocess.run(
+                [sys.executable, str(Path(demo.__file__))],
+                env={**os.environ, name: "https://private-marker.invalid"},
+                capture_output=True, text=True,
+            )
+            self.assertEqual(result.returncode, 1)
+            self.assertIn("configuration failed", result.stderr)
+            self.assertNotIn("private-marker", result.stdout + result.stderr)
+            self.assertNotIn("check passed", result.stdout)
+
+    def test_real_distro_offline_run_makes_no_network_attempts(self):
+        script = """
+import atexit
+from unittest.mock import patch
+with (
+    patch("socket.socket.connect", side_effect=AssertionError("network attempt")) as connect,
+    patch("socket.socket.connect_ex", side_effect=AssertionError("network attempt")) as connect_ex,
+    patch("socket.getaddrinfo", side_effect=AssertionError("DNS attempt")) as resolve,
+):
+    import demo
+    with patch("demo.AzureCliCredential") as credential:
+        assert demo.main() == 0
+        credential.assert_not_called()
+    atexit._run_exitfuncs()
+    connect.assert_not_called()
+    connect_ex.assert_not_called()
+    resolve.assert_not_called()
+"""
+        result = subprocess.run(
+            [sys.executable, "-c", script],
+            cwd=Path(demo.__file__).parent,
+            env={**os.environ, "ENABLE_A365_OBSERVABILITY_EXPORTER": "true",
+                 "APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL": "false",
+                 "APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED": "false"},
+            capture_output=True, text=True, timeout=30, check=True,
+        )
+        self.assertIn("OFFLINE", result.stdout)
+        self.assertEqual(result.stderr, "")
 
     def test_live_request_uses_documented_path_scope_and_timeout(self):
         mocked, opener = self.response(b'{"value": [{"name": "test"}]}')
@@ -161,7 +234,7 @@ class DemoTests(unittest.TestCase):
         self.assertNotIn("Azure authentication failed", result.stderr)
         self.assertNotIn("check passed", result.stdout)
 
-    def test_cli_emits_real_nested_sdk_spans(self):
+    def test_cli_emits_real_nested_distro_spans(self):
         result = subprocess.run(
             [sys.executable, str(Path(demo.__file__))],
             capture_output=True, text=True, check=True,
@@ -170,7 +243,11 @@ class DemoTests(unittest.TestCase):
         self.assertIn("OFFLINE", output)
         decoder = json.JSONDecoder()
         spans = []
-        remaining = output[output.index("{"):]
+        # ConsoleSpanExporter is synchronous; status may follow the spans.
+        status = ("OFFLINE (synthetic response; no Azure call): Purview connectivity "
+                  "check passed; first-page collections=1.\n")
+        self.assertEqual(output.count(status), 1)
+        remaining = output.replace(status, "").strip()
         while remaining.strip():
             span, end = decoder.raw_decode(remaining.lstrip())
             spans.append(span)
@@ -181,6 +258,17 @@ class DemoTests(unittest.TestCase):
         self.assertEqual(agent["name"], "invoke_agent purview-connectivity-demo")
         self.assertEqual(tool["context"]["trace_id"], agent["context"]["trace_id"])
         self.assertEqual(tool["parent_id"], agent["context"]["span_id"])
+        self.assertIsNone(agent["parent_id"])
+        for span in spans:
+            self.assertEqual(span["attributes"]["telemetry.sdk.name"],
+                             "microsoft-opentelemetry")
+            self.assertEqual(span["attributes"]["telemetry.sdk.version"],
+                             version("microsoft-opentelemetry"))
+            self.assertEqual(span["resource"]["attributes"]["service.name"],
+                             "purview-ci-demo")
+            self.assertFalse(span["events"])
+            self.assertNotIn("gen_ai.input.messages", span["attributes"])
+            self.assertNotIn("gen_ai.output.messages", span["attributes"])
         self.assertNotIn("test-token", output)
 
 
