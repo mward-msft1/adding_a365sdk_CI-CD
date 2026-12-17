@@ -30,7 +30,7 @@ AGENT_ID = "<agent-id>"
 AGENT_NAME = "<agent-name>"
 
 PURVIEW_SCOPE = "https://purview.azure.net/.default"
-API_VERSION = "2019-11-01-preview"
+API_VERSION = "2023-10-01-preview"
 OTLP_ENDPOINT_VARIABLES = (
     "OTEL_EXPORTER_OTLP_ENDPOINT",
     "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",

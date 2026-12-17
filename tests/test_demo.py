@@ -105,7 +105,7 @@ with (
         request = opener.open.call_args.args[0]
         self.assertEqual(
             request.full_url,
-            self.endpoint + "/account/collections?api-version=2019-11-01-preview",
+            self.endpoint + "/account/collections?api-version=2023-10-01-preview",
         )
         self.assertEqual(request.get_method(), "GET")
         self.assertEqual(request.get_header("Authorization"), "Bearer " + "test-token")

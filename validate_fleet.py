@@ -74,7 +74,7 @@ def validate_manifest(manifest, requirements, source):
     contract = manifest["tool_contract"]
     require(contract == {
         "name": "purview_list_collections", "version": 1, "method": "GET",
-        "path": "/account/collections", "api_version": "2019-11-01-preview",
+        "path": "/account/collections", "api_version": "2023-10-01-preview",
         "response": "value:list; first-page count only",
     })
     tree = ast.parse(source)

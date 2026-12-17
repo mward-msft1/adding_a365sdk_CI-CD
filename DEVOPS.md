@@ -8,6 +8,15 @@ eligibility, API, telemetry, approval-history, and monitoring systems.
 Every shipped adapter raises `NotImplementedError`; missing implementation or
 evidence fails the release instead of pretending that deployment succeeded.
 
+**Purview scope/lifecycle:** this template's Purview check targets an existing
+public-Azure Data Map account, not Purview data-security/compliance APIs.
+Microsoft has stopped new data-governance account creation and is retiring those
+capabilities on **November 12, 2027**; data security/compliance is unaffected.
+Review the [announcement](https://aka.ms/DG-Deprecation) and
+[dated upstream verification](README.md#upstream-currency-check-2026-12-17).
+A greenfield customer needs a separately reviewed, supported governance or
+data-security/compliance integration; replacing a URL is not a migration.
+
 The existing `demo.py` stays console-only and safe for offline development.
 The release template validates a real, separately instrumented application.
 Do not enable service export in the offline test process or initialize two
@@ -186,7 +195,7 @@ Set these **non-secret environment Variables** separately for staging/production
 | --- | --- |
 | `DEPLOYMENT_TARGET` | `<platform-specific-target-id>` |
 | `APPLICATION_ENDPOINT` | `https://<deployed-application-host>` |
-| `PURVIEW_ENDPOINT` | `https://<purview-account-name>.purview.azure.com` |
+| `PURVIEW_ENDPOINT` | `https://<purview-account-name>.purview.azure.com` for an existing account |
 | `AGENT365_TENANT_ID` | `<eligible-tenant-id>` |
 | `AGENT365_AGENT_ID` | `<registered-agent-app-id>` |
 | `RELEASE_MAX_ERROR_RATE` | `<maximum-error-fraction-0-to-1>` |
@@ -264,7 +273,7 @@ Supply a synchronous `(agent_id, tenant_id) -> access-token-string` resolver
 backed by your approved credential library, with refresh/caching, tenant/agent
 validation and sanitized failure handling. Do not copy a static token or reuse
 the Purview token. For app-only export the observability resource scope is
-`9b975845-388f-4429-889e-eab1ef63949c/.default`; Purview uses
+`api://9b975845-388f-4429-889e-eab1ef63949c/.default`; Purview uses
 `https://purview.azure.net/.default`. Blueprint-derived agent identities need
 their documented two-step exchange; a pipeline OIDC login is not that exchange.
 Registered Agent 365 instances and standard app registrations have different
@@ -352,6 +361,9 @@ Artifacts expire after seven days in the starter CI. Older runs without
 revoked/incompatible rollback targets fail. Configure retention/immutable registry
 storage and tested retrieval for your real rollback window **before** relying on
 rollback. No unsafe "latest" fallback or source rebuild is provided.
+Current validators also enforce the reviewed API/tool contract: a contract
+upgrade can make older bundles ineligible. Review compatibility and rehearse
+rollback across upgrades; never rewrite a historical bundle to bypass validation.
 
 ## 6. Verify and retain evidence
 

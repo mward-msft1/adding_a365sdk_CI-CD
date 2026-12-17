@@ -57,10 +57,13 @@ class FleetValidationTests(unittest.TestCase):
                     self.validate(manifest)
 
     def test_sdk_pin_and_source_contract_drift_are_rejected(self):
+        identity_version = self.manifest["sdk_versions"]["azure-identity"]
         with self.assertRaises(ValueError):
-            self.validate(requirements=self.requirements.replace("1.26.0", "0.0.0"))
+            self.validate(requirements=self.requirements.replace(
+                f"azure-identity=={identity_version}", "azure-identity==0.0.0",
+            ))
         for old, new in (
-            ("2019-11-01-preview", "2099-01-01"),
+            (self.manifest["tool_contract"]["api_version"], "2099-01-01"),
             ("purview_list_collections", "write_tool"),
         ):
             with self.subTest(old=old), self.assertRaises(ValueError):

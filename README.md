@@ -5,6 +5,14 @@ the **Microsoft OpenTelemetry Distro** (including its Agent 365 scopes), test it
 package the tested source, then optionally validate that artifact against a real
 **Microsoft Purview Data Map** account using secretless authentication.
 
+> **Purview lifecycle notice (checked 2026-12-17):** Microsoft is retiring
+> Purview **data governance**, not Purview data security/compliance. New data
+> governance accounts can no longer be created; existing capabilities remain in
+> maintenance through **November 12, 2027**. The optional collections check is
+> for an existing account, not new-customer governance onboarding. See the
+> [Microsoft announcement](https://aka.ms/DG-Deprecation). Fabric migration and
+> Purview data-security/compliance APIs are separate integrations, not implemented here.
+
 For the full development-to-operations cycle, use the
 [platform-neutral release template](DEVOPS.md): verified build artifacts,
 protected staging/production promotion, live application/Purview/Agent 365 gates,
@@ -33,7 +41,7 @@ includes PowerShell commands for local setup.
 | `<default-branch>` | Your repository's actual default branch, for example `main` | Environment branch protection and manual live run |
 | `<azure-client-id>` | Entra application/client ID of the pipeline service principal | Optional live Purview job |
 | `<azure-tenant-id>` | Entra directory/tenant ID containing that application | Optional live Purview job or local Azure CLI sign-in |
-| `<purview-account-name>` | Public Azure Purview Data Map account name, without URL/domain | Optional live Purview endpoint |
+| `<purview-account-name>` | Existing public Azure Purview Data Map account name, without URL/domain | Optional live Purview endpoint |
 | `<service-name>` | Your application's telemetry service name | `SERVICE_NAME` in `demo.py` |
 | `<service-namespace>` | Your application's telemetry service namespace | `SERVICE_NAMESPACE` in `demo.py` |
 | `<agent-id>` | A non-secret identifier for your demo agent | `AGENT_ID` in `demo.py` |
@@ -265,7 +273,10 @@ identity. Changing it does not register or authorize an agent.
 ### Migration and verifiable validation
 
 Microsoft recommends the distro for Python; the older
-`microsoft-agents-a365-observability-core` dependency has been removed. This
+`microsoft-agents-a365-observability-core` dependency has been removed.
+[Agent 365 SDK 3.0 no longer publishes observability packages](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/sdk-3-0-migration#observability-packages-are-removed).
+Its runtime, tooling and notifications packages are separate capabilities, not
+required dependencies for this observability-only sample. This
 repository pins the published `microsoft-opentelemetry==1.6.1` package, rather
 than assuming the version in the Learn API overview is the latest release.
 The [direct OTel guidance](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/direct-open-telemetry-integration)
@@ -287,6 +298,30 @@ approval. Neither offline spans nor a successful Purview call prove Agent 365
 service ingestion. That requires an eligible tenant, registered identity,
 route-appropriate authorization and verification of accepted ingestion results
 and downstream visibility; HTTP 200 alone is insufficient.
+
+### Upstream currency check: 2026-12-17
+
+| Integration | Verified current selection | Authoritative source |
+| --- | --- | --- |
+| Agent 365 observability | SDK 3.0 migration uses the distro, not the deprecated observability packages | [SDK 3.0 migration](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/sdk-3-0-migration) |
+| Microsoft OpenTelemetry Distro | `microsoft-opentelemetry==1.6.1`, latest non-yanked stable PyPI release when checked | [Published release](https://pypi.org/project/microsoft-opentelemetry/1.6.1/) and [PyPI metadata](https://pypi.org/pypi/microsoft-opentelemetry/json) |
+| Purview authentication client | `azure-identity==1.27.1`, latest non-yanked stable PyPI release when checked | [Published release](https://pypi.org/project/azure-identity/1.27.1/) and [PyPI metadata](https://pypi.org/pypi/azure-identity/json) |
+| Purview Account List Collections | `2023-10-01-preview`, newest published account specification when checked; still a preview API | [Specification/default version](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/readme.md) and [operation/schema](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/preview/2023-10-01-preview/account.json) |
+
+The generated [List Collections REST reference](https://learn.microsoft.com/en-us/rest/api/purview/accountdataplane/collections/list-collections)
+still displays `2019-11-01-preview`; the published account specification and
+its default generation tag use `2023-10-01-preview`. This template follows the
+newer specification for the same read-only operation and `value` array response.
+Do not substitute a newer date from another Purview API family, or treat a
+published specification as proof that your account accepts the request.
+
+These are dated checks, not a promise of future currency or live tenant validation.
+Before each dependency/API upgrade, review the first-party release/specification,
+update `requirements.txt` and `fleet-release.json` together, and rerun the documented
+tests, exact-package validation and protected live checks. Keep distro-compatible
+transitive OpenTelemetry dependencies; do not force unrelated newer versions past
+its dependency constraints. Assess the data-governance retirement before any new
+customer adoption.
 
 ### Opt-in custom-agent capture (offline, local memory only)
 
@@ -334,13 +369,13 @@ of capture entirely. See guide section 20 for capture rollout and rollback gates
 
 ## 3. Configure a real Purview account and identity
 
-Use a non-production **public Azure** Purview account with Data Map collections.
+Use an existing non-production **public Azure** Purview account with Data Map collections.
 This sample accepts only `https://<purview-account-name>.purview.azure.com` account roots;
 sovereign-cloud endpoints and the unified governance endpoint format are not
 implemented. The collections endpoint uses the documented preview API version:
 
 ```http
-GET https://<purview-account-name>.purview.azure.com/account/collections?api-version=2019-11-01-preview
+GET https://<purview-account-name>.purview.azure.com/account/collections?api-version=2023-10-01-preview
 Authorization: <bearer authorization value>
 Accept: application/json
 ```
@@ -351,11 +386,16 @@ only the **first page** of `value`, reports its count, and does not follow
 catalog inventory or a policy evaluation.
 
 1. Create or choose an Entra application/service principal for the pipeline.
-2. Have a Purview administrator grant that service principal **Data Reader** on
-   the relevant Data Map collection (use the root collection if the demonstration
-   requires account-wide visibility). Azure subscription Reader alone does not
-   grant Data Map data-plane access. Do not grant Data Curator or Collection Admin
-   just to run this read-only check.
+2. Have a Purview administrator review the endpoint's authorization requirements.
+   The [collections API tutorial](https://learn.microsoft.com/en-us/purview/legacy/tutorial-metadata-policy-collections-apis#microsoft-purview-catalog-collections-api-reference-summary)
+   specifies **Collection Admin**, whereas the
+   [portal role guide](https://learn.microsoft.com/en-us/purview/data-map-domains-collections-manage#roles)
+   describes Data Reader access to collections. Do not assume portal access proves
+   this REST operation is authorized: Data Reader-only access has not been
+   tenant-validated here. Establish the least privilege that actually authorizes
+   this GET in your non-production account; elevated assignments require explicit
+   administrator review, never automatic escalation. Azure subscription Reader
+   alone does not grant Data Map data-plane access.
 3. Ensure the runner can reach the account. For a private endpoint or restricted
    account, use a trusted self-hosted runner with appropriate routing and DNS;
    do not weaken the account firewall for this demo.
@@ -555,7 +595,10 @@ through reviewed adapters before any production use.
 - [Python distro configuration and self-telemetry opt-out](https://github.com/microsoft/opentelemetry-distro-python/blob/main/README.md)
 - [Azure Monitor remote configuration opt-out implementation](https://github.com/Azure/azure-sdk-for-python/blob/main/sdk/monitor/azure-monitor-opentelemetry-exporter/azure/monitor/opentelemetry/exporter/_configuration/_state.py)
 - [Agent 365 observability authentication](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/observability-authentication-setup)
-- [Purview collections API specification and endpoint](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/preview/2019-11-01-preview/account.json)
-- [Purview Data Map permissions](https://learn.microsoft.com/en-us/purview/data-gov-permissions)
+- [Agent 365 SDK 3.0 migration](https://learn.microsoft.com/en-us/microsoft-agent-365/developer/sdk-3-0-migration)
+- [Purview collections API specification and endpoint](https://github.com/Azure/azure-rest-api-specs/blob/main/specification/purview/data-plane/account/preview/2023-10-01-preview/account.json)
+- [Purview Data Map roles and retirement notice](https://learn.microsoft.com/en-us/purview/data-map-domains-collections-manage)
+- [Purview data governance retirement announcement](https://aka.ms/DG-Deprecation)
+- [Pinned Azure Identity release](https://pypi.org/project/azure-identity/1.27.1/)
 - [Azure Identity AzureCliCredential](https://learn.microsoft.com/en-us/python/api/azure-identity/azure.identity.azureclicredential)
 - [GitHub OIDC with Azure](https://docs.github.com/en/actions/security-for-github-actions/security-hardening-your-deployments/configuring-openid-connect-in-azure)

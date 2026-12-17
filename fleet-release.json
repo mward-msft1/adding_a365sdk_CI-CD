@@ -3,7 +3,7 @@
   "release_id": "offline-example-v1",
   "non_production": true,
   "sdk_versions": {
-    "azure-identity": "1.26.0",
+    "azure-identity": "1.27.1",
     "microsoft-opentelemetry": "1.6.1"
   },
   "configuration": {
@@ -37,7 +37,7 @@
     "version": 1,
     "method": "GET",
     "path": "/account/collections",
-    "api_version": "2019-11-01-preview",
+    "api_version": "2023-10-01-preview",
     "response": "value:list; first-page count only"
   },
   "tenant_eligibility": {

@@ -10,6 +10,12 @@ This guide explains how this repository works and how to run it from start to fi
 
 > **Important:** This example performs a read-only Purview collections request. It does not deploy an agent, call an AI model, upload telemetry to the Agent 365 service, scan data, or prove regulatory compliance.
 
+> **Existing Purview accounts only:** Microsoft has stopped new data-governance
+> account creation and is retiring those capabilities on **November 12, 2027**.
+> Purview data security/compliance is not being retired. Review the
+> [announcement](https://aka.ms/DG-Deprecation) before adopting this optional
+> Data Map example. The offline demo does not need an account.
+
 Start with the [copy-and-paste template setup](README.md#copy-and-paste-template-setup)
 for a replacement-value table, GitHub variable commands, an Entra OIDC JSON
 template, and the manual workflow command. Replace every complete
@@ -57,7 +63,7 @@ Install or have access to:
 - Python 3.12 or later.
 - Git, if you want to clone the repository locally.
 - Azure CLI, only if you want to run the live check locally.
-- An Azure Purview Data Map account, an Entra application/service principal, and the required Purview permissions, only if you want to run the live check.
+- An existing Azure Purview Data Map account, an Entra application/service principal, and the required Purview permissions, only if you want to run the live check.
 
 The normal CI workflow does **not** require Azure credentials.
 
@@ -106,9 +112,14 @@ python -m pip check
 
 The project currently uses:
 
-- `azure-identity` for Azure CLI authentication.
+- `azure-identity==1.27.1` for Azure CLI authentication.
 - `microsoft-opentelemetry==1.6.1` for Agent 365 tracing and nested operation spans.
-  This replaces the retired `microsoft-agents-a365-observability-core` package.
+  This replaces the deprecated `microsoft-agents-a365-observability-core` package,
+  which Agent 365 SDK 3.0 no longer publishes.
+
+These selections were checked on **2026-12-17**. See the
+[upstream currency check](README.md#upstream-currency-check-2026-12-17)
+for sources, API-version differences, and the update procedure.
 
 ## 6. Run the tests
 
@@ -216,7 +227,7 @@ references](README.md#migration-and-verifiable-validation).
 
 Only complete this section if you want to make a real read-only request.
 
-Use a non-production **public Azure Purview Data Map account**. This sample accepts an endpoint in this format only:
+Use an existing non-production **public Azure Purview Data Map account**. This sample accepts an endpoint in this format only:
 
 ```text
 https://<purview-account-name>.purview.azure.com
@@ -225,17 +236,22 @@ https://<purview-account-name>.purview.azure.com
 The code calls:
 
 ```text
-GET https://<purview-account-name>.purview.azure.com/account/collections?api-version=2019-11-01-preview
+GET https://<purview-account-name>.purview.azure.com/account/collections?api-version=2023-10-01-preview
 ```
 
 Before running the live check:
 
 1. Create or choose an Entra application/service principal for the pipeline.
-2. Ask a Purview administrator to grant it the **Data Reader** role on the required Data Map collection.
+2. Ask a Purview administrator to review the actual API permissions. Microsoft's
+   collections API tutorial specifies Collection Admin; portal Data Reader
+   access alone is not verified for this REST request. Use the
+   [permissions notes](README.md#3-configure-a-real-purview-account) and validate
+   the least-privilege assignment in your existing non-production account.
 3. Confirm that the machine or GitHub runner can reach the Purview account.
 4. Allow time for role assignments to propagate.
 
-Subscription Reader access by itself does not grant Purview Data Map data-plane access. Do not grant broader roles such as Data Curator or Collection Admin just for this read-only example.
+Subscription Reader access by itself does not grant Purview Data Map data-plane
+access. Never automatically escalate permissions after a 403.
 
 ## 10. Optional: run the live check locally
 
