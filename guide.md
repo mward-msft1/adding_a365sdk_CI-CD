@@ -10,6 +10,12 @@ This guide explains how this repository works and how to run it from start to fi
 
 > **Important:** This example performs a read-only Purview collections request. It does not deploy an agent, call an AI model, upload telemetry to the Agent 365 service, scan data, or prove regulatory compliance.
 
+Start with the [copy-and-paste template setup](README.md#copy-and-paste-template-setup)
+for a replacement-value table, GitHub variable commands, an Entra OIDC JSON
+template, and the manual workflow command. Replace every complete
+`<placeholder>`, including angle brackets, before running template commands.
+Offline CI works unchanged; Azure values are needed only for the optional live job.
+
 ## 1. Understand the repository
 
 The important files are:
@@ -44,11 +50,13 @@ The normal CI workflow does **not** require Azure credentials.
 
 ## 3. Clone the repository
 
-Open a terminal and run:
+Copy this repository to your own repository, preserving all files and hidden
+directories such as `.github/`. Replace the placeholders below with your
+destination repository, then run:
 
 ```bash
-git clone https://github.com/mward-msft1/adding_a365sdk_CI-CD.git
-cd adding_a365sdk_CI-CD
+git clone "https://github.com/<github-owner>/<repository-name>.git"
+cd "<repository-name>"
 ```
 
 If you already have the repository checked out, change into its directory instead.
@@ -145,6 +153,8 @@ settings. Then it disables remote Agent 365 export, SDK self-telemetry and remot
 configuration:
 
 ```python
+import os
+
 os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
 os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
 os.environ["APPLICATIONINSIGHTS_CONTROLPLANE_DISABLED"] = "true"
@@ -194,13 +204,13 @@ Only complete this section if you want to make a real read-only request.
 Use a non-production **public Azure Purview Data Map account**. This sample accepts an endpoint in this format only:
 
 ```text
-https://<account>.purview.azure.com
+https://<purview-account-name>.purview.azure.com
 ```
 
 The code calls:
 
 ```text
-GET https://<account>.purview.azure.com/account/collections?api-version=2019-11-01-preview
+GET https://<purview-account-name>.purview.azure.com/account/collections?api-version=2019-11-01-preview
 ```
 
 Before running the live check:
@@ -217,7 +227,7 @@ Subscription Reader access by itself does not grant Purview Data Map data-plane 
 Install and sign in with Azure CLI:
 
 ```bash
-az login --tenant "<tenant-id>" --allow-no-subscriptions
+az login --tenant "<azure-tenant-id>" --allow-no-subscriptions
 ```
 
 Set the endpoint.
@@ -225,14 +235,14 @@ Set the endpoint.
 ### macOS or Linux
 
 ```bash
-export PURVIEW_ENDPOINT="https://<account>.purview.azure.com"
+export PURVIEW_ENDPOINT="https://<purview-account-name>.purview.azure.com"
 python demo.py --live
 ```
 
 ### Windows PowerShell
 
 ```powershell
-$env:PURVIEW_ENDPOINT = "https://<account>.purview.azure.com"
+$env:PURVIEW_ENDPOINT = "https://<purview-account-name>.purview.azure.com"
 python demo.py --live
 ```
 
@@ -277,14 +287,14 @@ To enable the optional live job:
    ```
 
 5. Add required reviewers.
-6. Restrict deployment branches to the default branch, which is currently `main`.
+6. Restrict deployment branches to `<default-branch>` (your actual default branch).
 7. Add these environment variables:
 
    | Variable | Value |
    | --- | --- |
-   | `AZURE_CLIENT_ID` | The Entra application/client ID. |
-   | `AZURE_TENANT_ID` | The Entra directory/tenant ID. |
-   | `PURVIEW_ENDPOINT` | `https://<account>.purview.azure.com` |
+   | `AZURE_CLIENT_ID` | `<azure-client-id>` |
+   | `AZURE_TENANT_ID` | `<azure-tenant-id>` |
+   | `PURVIEW_ENDPOINT` | `https://<purview-account-name>.purview.azure.com` |
 
 These are identifiers and configuration values, not client secrets. The workflow does not require a subscription ID because it calls the Purview data plane directly.
 
@@ -292,12 +302,13 @@ Environment protection rules must be configured in GitHub. Merely writing `envir
 
 ## 13. Configure Azure federated identity for GitHub OIDC
 
-On the Entra application used by the workflow, add a federated identity credential with these exact values:
+On the Entra application used by the workflow, add a federated identity
+credential with these values after replacing the repository placeholders:
 
 | Field | Value |
 | --- | --- |
 | Issuer | `https://token.actions.githubusercontent.com` |
-| Subject | `repo:mward-msft1/adding_a365sdk_CI-CD:environment:purview-demo` |
+| Subject | `repo:<github-owner>/<repository-name>:environment:purview-demo` |
 | Audience | `api://AzureADTokenExchange` |
 
 The subject includes the GitHub environment name. Do not replace it with a branch subject for this workflow.
@@ -311,7 +322,7 @@ After the environment and federated identity are configured:
 1. Open the repository's **Actions** tab.
 2. Select **Agent 365 and Purview demonstration**.
 3. Select **Run workflow**.
-4. Choose the `main` branch.
+4. Choose `<default-branch>` (your repository's actual default branch).
 5. Set `run_live` to `true`.
 6. Start the workflow.
 7. Approve the `purview-demo` environment deployment when GitHub requests approval.
@@ -322,8 +333,9 @@ The live job will:
 2. Download the artifact from that same workflow run.
 3. Extract the tested source.
 4. Install the artifact's dependencies.
-5. Sign in to Azure using GitHub OIDC.
-6. Run `python app/demo.py --live` with `PURVIEW_ENDPOINT` from the environment.
+5. Run `pip check` and the packaged offline demo before requesting Azure access.
+6. Sign in to Azure using GitHub OIDC.
+7. Run `python app/demo.py --live` with `PURVIEW_ENDPOINT` from the environment.
 
 The live job can run only for a manual dispatch from the default branch when `run_live` is enabled.
 
@@ -368,7 +380,7 @@ On Windows, use `Remove-Item -Recurse -Force .venv` and the PowerShell activatio
 Use only a public account root in this exact format:
 
 ```text
-https://<account>.purview.azure.com
+https://<purview-account-name>.purview.azure.com
 ```
 
 Do not include `/account`, a query string, a fragment, credentials, a port, or a trailing path.
@@ -431,8 +443,8 @@ python -m unittest discover -s tests -v
 python demo.py
 
 # Run with Azure CLI authentication
-az login --tenant "<tenant-id>" --allow-no-subscriptions
-export PURVIEW_ENDPOINT="https://<account>.purview.azure.com"
+az login --tenant "<azure-tenant-id>" --allow-no-subscriptions
+export PURVIEW_ENDPOINT="https://<purview-account-name>.purview.azure.com"
 python demo.py --live
 ```
 

@@ -5,6 +5,110 @@ the **Microsoft OpenTelemetry Distro** (including its Agent 365 scopes), test it
 package the tested source, then optionally validate that artifact against a real
 **Microsoft Purview Data Map** account using secretless authentication.
 
+## Copy-and-paste template setup
+
+Copy this repository into your own repository, preserving the complete directory
+structure, including `.github/workflows/`, `tests/`, and `LICENSE`. The
+[workflow](.github/workflows/ci-cd.yml) is ready to copy unchanged: it reads your
+configuration from GitHub environment **Variables**, not hard-coded credentials.
+Enable GitHub Actions in the destination repository if needed.
+
+Replace the complete `<placeholder>` text, including angle brackets, with your
+own value before running a template command. Do not paste real values back into
+this public template or commit credentials.
+Shell templates below use POSIX syntax; the [beginner guide](guide.md) also
+includes PowerShell commands for local setup.
+
+| Placeholder | Your value | Needed for |
+| --- | --- | --- |
+| `<github-owner>` | Your GitHub user or organization name | Clone, GitHub CLI commands, OIDC subject |
+| `<repository-name>` | Your destination repository name | Clone, GitHub CLI commands, OIDC subject |
+| `<default-branch>` | Your repository's actual default branch, for example `main` | Environment branch protection and manual live run |
+| `<azure-client-id>` | Entra application/client ID of the pipeline service principal | Optional live Purview job |
+| `<azure-tenant-id>` | Entra directory/tenant ID containing that application | Optional live Purview job or local Azure CLI sign-in |
+| `<purview-account-name>` | Public Azure Purview Data Map account name, without URL/domain | Optional live Purview endpoint |
+| `<service-name>` | Your application's telemetry service name | Optional application-code adaptation |
+| `<service-namespace>` | Your application's telemetry service namespace | Optional application-code adaptation |
+
+**Offline CI needs no Azure values.** Keep the sample's service/agent labels and
+fleet manifest unchanged to run the demo and its tests. The service placeholders
+in the integration snippet below are for adapting the pattern to your own
+application, not required repository settings.
+
+### 1. Clone your copy and run offline
+
+POSIX shell (macOS/Linux), with Python 3.12 installed:
+
+```bash
+git clone "https://github.com/<github-owner>/<repository-name>.git"
+cd "<repository-name>"
+python3.12 -m venv .venv
+source .venv/bin/activate
+python -m pip install -r requirements.txt
+python -m pip check
+python -m unittest discover -s tests -v
+python demo.py
+```
+
+### 2. Optional: fill in the live job's environment variables
+
+First complete the [Purview permissions](#3-configure-a-real-purview-account-and-identity). In your destination
+repository, create the GitHub environment **`purview-demo`**, configure required
+reviewers, and restrict deployments to **`<default-branch>`**. See the
+[OIDC and approval prerequisites](#4-configure-github-actions-oidc-and-approvals).
+Then paste these commands into a terminal signed in
+to GitHub CLI, replacing every placeholder:
+
+```bash
+gh variable set AZURE_CLIENT_ID \
+  --repo "<github-owner>/<repository-name>" --env "purview-demo" \
+  --body "<azure-client-id>"
+gh variable set AZURE_TENANT_ID \
+  --repo "<github-owner>/<repository-name>" --env "purview-demo" \
+  --body "<azure-tenant-id>"
+gh variable set PURVIEW_ENDPOINT \
+  --repo "<github-owner>/<repository-name>" --env "purview-demo" \
+  --body "https://<purview-account-name>.purview.azure.com"
+```
+
+These are non-secret identifiers and endpoint configuration. Do not add a client
+secret, bearer token, or `.env` file. The commands do not create the Entra
+application, assign Purview permissions, or configure environment protections.
+
+### 3. Optional: copy the Entra federated identity settings
+
+On the Entra application identified by `<azure-client-id>`, add a federated
+identity credential using these fields, replacing the subject placeholders:
+
+```json
+{
+  "name": "github-purview-demo",
+  "issuer": "https://token.actions.githubusercontent.com",
+  "subject": "repo:<github-owner>/<repository-name>:environment:purview-demo",
+  "audiences": ["api://AzureADTokenExchange"]
+}
+```
+
+Keep `purview-demo` unchanged unless you also rename the environment in the
+workflow, GitHub settings, all `--env` arguments, and the OIDC subject. The issuer,
+audience, GitHub variable names and Purview API/scope are protocol/configuration
+constants, **not** placeholders. The workflow discovers your default branch
+automatically; it does not hard-code `main`.
+
+### 4. Optional: run the protected live check
+
+After these prerequisites and the workflow are present on your default branch:
+
+```bash
+gh workflow run ci-cd.yml \
+  --repo "<github-owner>/<repository-name>" \
+  --ref "<default-branch>" \
+  --field run_live=true
+```
+
+Approve the environment deployment in GitHub when prompted. A successful run
+validates Purview connectivity, not remote Agent 365 telemetry ingestion.
+
 ## 1. Explain the architecture
 
 ```text
@@ -75,11 +179,24 @@ Two JSON spans are printed before the status line: `execute_tool purview_list_co
 
 The pinned packages are in `requirements.txt`; the complete implementation is in
 `demo.py`. `configure_telemetry()` initializes one tracing provider through the
-distro; it does not initialize the retired observability SDK alongside it:
+distro; it does not initialize the retired observability SDK alongside it.
+For your own application, copy this initialization template and replace
+`<service-name>` and `<service-namespace>`. The runnable demo keeps
+`purview-ci-demo` and `agent365-cicd` as its testable example labels:
 
 ```python
+import os
+
 from microsoft.opentelemetry import use_microsoft_opentelemetry
 from opentelemetry.sdk.resources import Resource
+
+if any(os.environ.get(name) for name in (
+    "OTEL_EXPORTER_OTLP_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_TRACES_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_METRICS_ENDPOINT",
+    "OTEL_EXPORTER_OTLP_LOGS_ENDPOINT",
+)):
+    raise ValueError("Unset OTLP endpoints for this console-only template.")
 
 os.environ["ENABLE_A365_OBSERVABILITY_EXPORTER"] = "false"
 os.environ["APPLICATIONINSIGHTS_STATSBEAT_DISABLED_ALL"] = "true"
@@ -95,8 +212,8 @@ use_microsoft_opentelemetry(
     disable_logging=True,
     disable_metrics=True,
     resource=Resource.create({
-        "service.name": "purview-ci-demo",
-        "service.namespace": "agent365-cicd",
+        "service.name": "<service-name>",
+        "service.namespace": "<service-namespace>",
     }),
 )
 ```
@@ -192,12 +309,12 @@ of capture entirely. See guide section 20 for capture rollout and rollback gates
 ## 3. Configure a real Purview account and identity
 
 Use a non-production **public Azure** Purview account with Data Map collections.
-This sample accepts only `https://<account>.purview.azure.com` account roots;
+This sample accepts only `https://<purview-account-name>.purview.azure.com` account roots;
 sovereign-cloud endpoints and the unified governance endpoint format are not
 implemented. The collections endpoint uses the documented preview API version:
 
 ```http
-GET https://<account>.purview.azure.com/account/collections?api-version=2019-11-01-preview
+GET https://<purview-account-name>.purview.azure.com/account/collections?api-version=2019-11-01-preview
 Authorization: <bearer authorization value>
 Accept: application/json
 ```
@@ -223,12 +340,12 @@ For an interactive local check, install Azure CLI, sign in as a user with the
 corresponding Purview permissions, and run:
 
 ```bash
-az login --tenant "<tenant-id>" --allow-no-subscriptions
-export PURVIEW_ENDPOINT="https://<account>.purview.azure.com"
+az login --tenant "<azure-tenant-id>" --allow-no-subscriptions
+export PURVIEW_ENDPOINT="https://<purview-account-name>.purview.azure.com"
 python demo.py --live
 ```
 
-PowerShell uses `$env:PURVIEW_ENDPOINT = "https://<account>.purview.azure.com"`.
+PowerShell uses `$env:PURVIEW_ENDPOINT = "https://<purview-account-name>.purview.azure.com"`.
 The sample intentionally uses only `AzureCliCredential`, not an implicit credential
 chain. GitHub Actions establishes that CLI session with `azure/login`.
 
@@ -246,9 +363,9 @@ Azure configuration**. For the opt-in live job:
 
    | Variable | Value |
    | --- | --- |
-   | `AZURE_CLIENT_ID` | Application/client ID for the service principal |
-   | `AZURE_TENANT_ID` | Entra directory/tenant ID |
-   | `PURVIEW_ENDPOINT` | `https://<account>.purview.azure.com` |
+   | `AZURE_CLIENT_ID` | `<azure-client-id>` |
+   | `AZURE_TENANT_ID` | `<azure-tenant-id>` |
+   | `PURVIEW_ENDPOINT` | `https://<purview-account-name>.purview.azure.com` |
 
    These identifiers are configuration, not client secrets. No subscription ID is
    required because this check only calls the Purview data plane.
@@ -257,11 +374,11 @@ Azure configuration**. For the opt-in live job:
    | Field | Exact value |
    | --- | --- |
    | Issuer | `https://token.actions.githubusercontent.com` |
-   | Subject | `repo:mward-msft1/adding_a365sdk_CI-CD:environment:purview-demo` |
+   | Subject | `repo:<github-owner>/<repository-name>:environment:purview-demo` |
    | Audience | `api://AzureADTokenExchange` |
 
-   If you copy this example to another repository, change the owner/repository
-   in the subject. Because the job uses an environment, its subject is
+   Replace the owner/repository placeholders with your destination repository.
+   Because the job uses an environment, its subject is
    **environment-based**, not `ref:refs/heads/main`. The workflow condition and
    environment branch rules separately constrain the branch.
 5. On the default branch, open **Actions → Agent 365 and Purview demonstration
